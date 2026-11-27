@@ -44,6 +44,23 @@ class RuntimeArchiveFixes(unittest.TestCase):
             self.assertFalse((root / 'late.txt').exists(), result)
             self.assertEqual('FAIL', result['status'], result)
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows job accounting')
+    def test_job_accounting_that_lags_a_finished_command_is_not_a_descendant(self):
+        # Under CPU contention Windows can still count an already-terminated member as active
+        # (measured: 7 of 150 runs at idle priority). Each misreport changes the failure identity.
+        from web_pipeline import process_tree
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            atomic_text(root / 'bad.py', 'import sys\nsys.exit(3)\n')
+            real, calls = process_tree.WindowsJob.active, []
+
+            def lagging(job):
+                calls.append(1)
+                return 1 if len(calls) == 1 else real(job)
+            with patch.object(process_tree.WindowsJob, 'active', lagging):
+                result = _execute({'id': 'unit', 'argv': [sys.executable, '-B', 'bad.py']}, root, root / 'report')
+            self.assertEqual(('FAIL', 3, 'exit code 3'), (result['status'], result['exit_code'], result['reason']), result)
+
     def test_failure_identity_uses_error_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

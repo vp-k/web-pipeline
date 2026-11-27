@@ -118,15 +118,20 @@ def _parser() -> argparse.ArgumentParser:
     recover = loop_commands.add_parser('recover')
     recover.add_argument('--token', required=True)
     recover.add_argument('--reason', required=True)
-    renew = loop_commands.add_parser('renew', help='explicit additive execution budget, or release of a reached '
-                                   'failure stop; not approval or reset')
+    renew = loop_commands.add_parser('renew', help='additive execution budget, or release of a reached failure '
+                                   'stop; not approval or reset')
     target = renew.add_mutually_exclusive_group(required=True)
     target.add_argument('--task')
     target.add_argument('--queue', action='store_true')
-    renew.add_argument('--reason', required=True)
+    renew.add_argument('--reason', help='the reason the user gave; required without --auto')
+    renew.add_argument('--auto', action='store_true',
+                       help='the loop renews by itself: from verified progress, or after a diagnosis (--decision)')
+    renew.add_argument('--decision', help='diagnosis decision JSON with evidence and consulted; needs --auto')
     renew.add_argument('--extra-minutes', type=int, default=0)
     renew.add_argument('--extra-attempts', type=int, default=0,
                        help='additional failed runs for a task, scheduling steps for a queue')
+    stop = loop_commands.add_parser('stop', help='pause the automatic resume until the next loop command')
+    stop.add_argument('--reason', required=True, help='the words the user used to ask for the pause')
     for name in ('retry', 'reconcile'):
         command = loop_commands.add_parser(name)
         command.add_argument('--task', required=True)
@@ -337,9 +342,12 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             return autopilot.recover(root, args.token, args.reason)
         if args.loop_command == 'renew':
             return autopilot.renew(root, task_id=args.task, queue_target=args.queue, reason=args.reason,
-                                   extra_minutes=args.extra_minutes, extra_attempts=args.extra_attempts)
+                                   extra_minutes=args.extra_minutes, extra_attempts=args.extra_attempts,
+                                   auto=args.auto, decision_path=args.decision)
         if args.loop_command == 'reconcile':
             return autopilot.reconcile(root, args.task, args.reason)
+        if args.loop_command == 'stop':
+            return autopilot.stop(root, args.reason)
         return autopilot.retry(root, args.task, args.reason)
     if args.command == "init":
         return _init(Path(__file__).resolve().parents[1], Path(args.target), args.preview, _csv(args.domains) or None, args.ci,
@@ -426,7 +434,9 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(result,dict) and "status" in result and args.command in {"validate","run","check"}:
             return 0 if result["status"] == "PASS" else 1
         # `loop status` is a read-only query; only actions signal "no work handed out" through the exit code.
-        if args.command == 'loop' and args.loop_command != 'status' and result.get('status') in {'WAITING', 'BUSY', 'PAUSED_LIMIT', 'FAIL'}:
+        # A wait the agent can work on (resume true) is not a stop, so it keeps exit 0.
+        if (args.command == 'loop' and args.loop_command != 'status' and not result.get('resume')
+                and result.get('status') in {'WAITING', 'BUSY', 'PAUSED_LIMIT', 'FAIL'}):
             return 1
         return 0
     except (PipelineError, ValueError, OSError) as exc:

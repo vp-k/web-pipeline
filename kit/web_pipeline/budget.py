@@ -66,8 +66,28 @@ def reached_stops(config, iteration):
             if iteration.get(key, 0) >= limits.get(key, default)}
 
 
+# A cached queue wait starting with one of these is a budget stop, which renew may clear.
+STOP_PREFIXES = ('same-failure limit reached', 'external retry limit reached', 'failed-attempt limit reached',
+                 'iteration active-time limit reached', 'iteration elapsed-time limit reached',
+                 'total attempt limit', 'Legacy task accounting', 'Interrupted verification reservation')
+
+
+def autonomy(config):
+    """Who may renew a reached budget: the loop itself (default) or only the user.
+
+    Returns (mode, cap). The cap bounds diagnosed releases between two user renewals.
+    """
+    settings = config.get('autonomy') or {}
+    return settings.get('renewals', 'autonomous'), int(settings.get('max_auto_renewals', 4))
+
+
+def same_failure_releases(config):
+    """How often one failure fingerprint may be released after a diagnosis between two user renewals."""
+    return int((config.get('autonomy') or {}).get('same_failure_releases', 2))
+
+
 def release_stops(iteration, released):
-    """End the sequences behind the released stops. Only a user-requested renewal calls this."""
+    """End the sequences behind the released stops: a user renewal, or a diagnosed automatic one."""
     if 'same_failure' in released:
         iteration.update(same_failure=0, same_failure_profile=None)
         for key in ('last_failure', 'last_failure_fingerprint'):
@@ -128,12 +148,20 @@ def enforce_task(config, state):
             raise BudgetLimit('failed-attempt limit reached; use loop renew --task')
         if time_mode(limits) == 'enforce' and task_remaining(config, iteration) <= 0:
             raise BudgetLimit('iteration active-time limit reached; use loop renew --task')
+    task = state.get('task_id', '<task>')
+    autonomous = autonomy(config)[0] == 'autonomous'
     if iteration.get('same_failure', 0) >= limits.get('same_failure', 3):
-        raise PipelineError('same-failure limit reached; report the cause and log to the user. '
-                            'Only a user-requested loop renew --task releases it')
+        raise PipelineError('same-failure limit reached; ' + (
+            'stop trial edits and find the root cause from the failing run log with an independent diagnosis, '
+            f'then loop renew --task {task} --auto --decision <diagnosis.json>. '
+            'Report to the user only when the cause is outside the project' if autonomous else
+            'report the cause and log to the user. Only a user-requested loop renew --task releases it'))
     if iteration.get('external_retries', 0) >= limits.get('external_retries', 2):
-        raise PipelineError('external retry limit reached; report the blocker to the user. '
-                            'Only a user-requested loop renew --task releases it')
+        raise PipelineError('external retry limit reached; ' + (
+            'diagnose why the environment blocked the checks. If the root cause is inside the project, fix it, '
+            f'then loop renew --task {task} --auto --decision <diagnosis.json>. '
+            'Report the blocker to the user when it is outside the project' if autonomous else
+            'report the blocker to the user. Only a user-requested loop renew --task releases it'))
 
 
 def _rank(profile):

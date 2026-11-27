@@ -155,6 +155,41 @@ Upgrade the engine first, then copy the documents below from the new kit, then r
 - A feature that is already `ACTIVE` has no `base_commit` and keeps comparing with
   `HEAD`. A feature started with `feature next` after the upgrade records it.
 
+## Upgrading to 2.18
+
+Upgrade the engine first, then copy the documents below from the new kit, then run
+`validate`.
+
+- Copy `Docs/Runbooks/CONTINUOUS.md`, `Docs/Runbooks/CONTINUATION.md`,
+  `Docs/Runbooks/APPROVALS.md`, `Docs/Runbooks/CONFIGURATION.md`,
+  `Docs/Governance/VERIFICATION_POLICY.md`, `Docs/Governance/00_OPERATING_MODEL.md`
+  and `Templates/ITERATION_TEMPLATE.md`. In `PIPELINE.md`, replace the paragraph that
+  points to CONTINUATION.md with the kit's.
+- A configuration without `autonomy` gets the autonomous defaults: the loop renews a
+  spent budget from verified progress, and the agent may release a reached stop after
+  an independent diagnosis. To keep the 2.17 behaviour, where only the user renews, add
+  `"autonomy": {"renewals": "user"}` to `pipeline.config.yaml`.
+- Grants recorded before the upgrade have no `mode` and count as user renewals, so the
+  automatic bounds start counting after the upgrade.
+- Loop responses carry `resume`, each wait an `owner` and an `instruction`, and a
+  response with nothing left for the agent a `handoff` list. A loop action whose
+  response says `resume: true` now exits zero even when it is WAITING; scripts that
+  treated every nonzero wait as a stop should read `resume` instead.
+- Every loop command writes `.pipeline-locks/loop-state.json`, which stays ignored with
+  the rest of `.pipeline-locks/`. The plugin's Stop and SessionStart hooks read it to
+  keep the session that ran the loop going. Set `WEB_PIPELINE_NO_AUTORESUME=1` to turn
+  that off, or ask for `loop stop`. A project on an older engine writes no state, so
+  the hooks do nothing there.
+- The hooks start Python from PATH and do nothing without it. The marker's
+  instruction reaches only the session that wrote it.
+- `loop next` settles an interrupted machine action by itself and offers it again, and
+  offers an agent action issued to the same session again instead of returning BUSY.
+  `loop recover` no longer needs a `loop retry` after it.
+- Approval waits are no longer cached. A wait that an older engine cached, such as an
+  approval wait, stays until `loop retry` clears it once its cause is resolved.
+- The plugin's `pipeline-diagnostician` agent gives the independent diagnosis that an
+  automatic release of a reached stop needs.
+
 ## Planning records after an upgrade
 
 Tasks created or explicitly revised by the current engine carry

@@ -29,10 +29,11 @@ Claude Code 플러그인 **`web-pipeline`**: 웹 프로젝트에서 기능을 �
 | `/web-pipeline:status [TaskId]` | 세션 시작 시 읽기 전용 현황(준비 상태, 작업, 락, 큐, 다음 할 일) |
 | `/web-pipeline:check <기능>` | lean 모드 기능 개발. 테스트와 구현, 커밋 전 `check`, 리뷰 1회, 결과표를 넣은 커밋. 프로젝트 전체는 기능 목록(`feature add/next/done`)으로 순서대로 진행 |
 | `/web-pipeline:task <TaskId>` | 작업 1건을 생성·준비·구현·검증·리뷰·완료까지 |
-| `/web-pipeline:loop [plan]` | 큐로 여러 작업을 정지 조건까지 계속 |
+| `/web-pipeline:loop [plan]` | 큐로 여러 작업을 정지 조건까지 계속. 횟수·시간 한도는 묻지 않고 진척이나 진단으로 스스로 갱신 |
 | `/web-pipeline:upgrade [path] [--apply]` | 도입된 프로젝트의 엔진 업그레이드(백업·복원 포함) |
 | 스킬 `web-pipeline` | 위 작업의 규칙·레퍼런스(`skills/web-pipeline/`). 요청에 따라 자동 로드 |
 | 에이전트 `pipeline-reviewer` | tracked T1/T2 로컬 리뷰와 lean 기능별 커밋 전 리뷰에 사용. 기능 부재 시 별도의 실제 자체 리뷰를 기록 |
+| 에이전트 `pipeline-diagnostician` | 큐가 횟수·시간 한도에 닿았을 때 원인을 독립적으로 진단. 루프는 자기 가설과 맞춰 고치고 다시 확인한 뒤 스스로 갱신한다. 승인자가 아니다 |
 
 ## 저장소 구조
 

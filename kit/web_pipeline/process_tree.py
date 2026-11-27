@@ -34,7 +34,7 @@ class WindowsJob:
             _fields_ = [('times', c.c_int64 * 4), ('faults', w.DWORD),
                         ('total', w.DWORD), ('active', w.DWORD), ('terminated', w.DWORD)]
 
-        self.c, self.Accounting = c, Accounting
+        self.c, self.w, self.Accounting = c, w, Accounting
         self.api = c.WinDLL('kernel32', use_last_error=True)
         for name, args, result in (
             ('CreateJobObjectW', [c.c_void_p, w.LPCWSTR], w.HANDLE),
@@ -43,6 +43,9 @@ class WindowsJob:
             ('AssignProcessToJobObject', [w.HANDLE, w.HANDLE], w.BOOL),
             ('TerminateJobObject', [w.HANDLE, w.UINT], w.BOOL),
             ('CloseHandle', [w.HANDLE], w.BOOL),
+            ('OpenProcess', [w.DWORD, w.BOOL, w.DWORD], w.HANDLE),
+            ('IsProcessInJob', [w.HANDLE, w.HANDLE, c.POINTER(w.BOOL)], w.BOOL),
+            ('WaitForSingleObject', [w.HANDLE, w.DWORD], w.DWORD),
         ):
             function = getattr(self.api, name)
             function.argtypes, function.restype = args, result
@@ -69,6 +72,44 @@ class WindowsJob:
         self._check(self.api.QueryInformationJobObject(
             self.handle, 1, self.c.byref(value), self.c.sizeof(value), None))
         return value.active
+
+    def running(self):
+        """Members that have not terminated yet.
+
+        The active count can still include a member whose process already ended:
+        under CPU contention the job's accounting lags the process exit. Each member
+        is therefore opened and asked directly. A member that cannot be asked counts
+        as running, so an unknown never becomes a pass.
+        """
+        c, w = self.c, self.w
+        size = 64
+        while True:
+            class Ids(c.Structure):
+                _fields_ = [('assigned', w.DWORD), ('listed', w.DWORD), ('ids', c.c_size_t * size)]
+            ids = Ids()
+            if self.api.QueryInformationJobObject(self.handle, 3, c.byref(ids), c.sizeof(ids), None):
+                break
+            error = c.get_last_error()
+            if error != 234 or size >= 65536:  # ERROR_MORE_DATA: more members than the buffer holds
+                raise c.WinError(error)
+            size = max(size * 2, int(ids.assigned))
+        running = 0
+        for pid in ids.ids[:ids.listed]:
+            handle = self.api.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE, QUERY_LIMITED_INFORMATION
+            if not handle:
+                running += c.get_last_error() != 87  # ERROR_INVALID_PARAMETER: the process is gone
+                continue
+            try:
+                member = w.BOOL()
+                if not self.api.IsProcessInJob(handle, self.handle, c.byref(member)):
+                    running += 1
+                    continue
+                if not member.value:
+                    continue  # the id was reused by a process outside this job
+                running += self.api.WaitForSingleObject(handle, 0) != 0  # WAIT_OBJECT_0 means it has ended
+            finally:
+                self.api.CloseHandle(handle)
+        return running
 
     def terminate(self):
         self._check(self.api.TerminateJobObject(self.handle, 1))
@@ -152,7 +193,7 @@ def execute(argv, cwd, env, log, timeout, status_path):
         if job:
             # The helper waits for the actual command; all other live members
             # are abandoned descendants, even when its parent returned zero.
-            if job.active():
+            if job.running():
                 return None, 'command left running descendant processes'
             outcome = json.loads(Path(status_path).read_text(encoding='utf-8-sig'))
             if outcome.get('error'):

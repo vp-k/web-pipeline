@@ -13,7 +13,17 @@
     "usage_before": {"type": "object"},
     "released": {"type": "object", "additionalProperties": false, "minProperties": 1,
                  "properties": {"same_failure": {"type": "integer", "minimum": 1},
-                                "external_retries": {"type": "integer", "minimum": 1}}}
+                                "external_retries": {"type": "integer", "minimum": 1},
+                                "stalls": {"type": "integer", "minimum": 1},
+                                "user_wait": {"type": "integer", "minimum": 1}}},
+    "mode": {"enum": ["progress", "diagnosed"]},
+    "progress": {"type": "object", "required": ["event", "kind"],
+                 "properties": {"event": {"type": "integer", "minimum": 1}, "kind": {"type": "string"}}},
+    "decision": {"type": "object", "additionalProperties": false, "required": ["path", "sha256"],
+                 "properties": {"path": {"type": "string", "minLength": 1},
+                                "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}}},
+    "stops": {"type": "object"},
+    "fingerprint": {"type": ["string", "null"]}
   },
   "anyOf": [{"properties": {"extra_minutes": {"minimum": 1}}}, {"properties": {"extra_attempts": {"minimum": 1}}},
             {"required": ["released"]}]

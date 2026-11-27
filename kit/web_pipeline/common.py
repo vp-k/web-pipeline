@@ -18,6 +18,10 @@ class PipelineError(Exception):
     """An expected policy or execution failure."""
 
 
+class ApprovalRequired(PipelineError):
+    """A human approval is missing. The loop recomputes it on every call and never caches it."""
+
+
 def utc_now():
     return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
 

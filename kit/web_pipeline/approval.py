@@ -11,7 +11,7 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .common import PipelineError, hash_file, parse_time, safe_path, utc_now, validate_schema
+from .common import ApprovalRequired, PipelineError, hash_file, parse_time, safe_path, utc_now, validate_schema
 
 _AS_OF: ContextVar[str | None] = ContextVar('approval_as_of', default=None)
 
@@ -116,6 +116,18 @@ def _payload_roles(payload):
 def validate_approvals(root: Path, config: dict[str, Any], state: dict[str, Any], roles: list[str],
                        phase: str, trust_path: str | Path | None = None,
                        snapshot: dict[str, Any] | None = None, run_id: str | None = None) -> None:
+    """Raise ApprovalRequired when a needed human approval is missing, stale or untrusted."""
+    try:
+        _validate_approvals(root, config, state, roles, phase, trust_path, snapshot, run_id)
+    except ApprovalRequired:
+        raise
+    except PipelineError as exc:
+        raise ApprovalRequired(str(exc)) from exc
+
+
+def _validate_approvals(root: Path, config: dict[str, Any], state: dict[str, Any], roles: list[str],
+                        phase: str, trust_path: str | Path | None = None,
+                        snapshot: dict[str, Any] | None = None, run_id: str | None = None) -> None:
     if not roles:
         return
     if config.get('approval_policy', 'strict') != 'standard':

@@ -79,12 +79,16 @@
 
 | 문자열 | 원인 | 복구 |
 |---|---|---|
-| `failed-attempt limit reached; use loop renew --task` / `iteration active-time limit reached; use loop renew --task` | task budget 소진 | 기존 구체적 재개/갱신 요청을 먼저 확인하고 그 범위에서 실행한다. 없을 때만 추가 예산 결정을 구한다. 적용 명령: `python -m web_pipeline loop renew --task <id> --reason "<user words>" --extra-attempts N --extra-minutes M` |
-| `queue step limit reached; use loop renew --queue --extra-attempts` / `queue active-time limit reached; use loop renew --queue --extra-minutes` | queue budget 소진(`PAUSED_LIMIT`) | 기존 구체적 요청이 있으면 중복 질문 없이 `loop renew --queue ...`; 없을 때만 질문 |
+| `failed-attempt limit reached; use loop renew --task` / `iteration active-time limit reached; use loop renew --task` | task budget 소진 | 묻지 않는다. `loop next`/`loop status`의 `auto_renew`를 따른다. 시간만 소진되고 진척이 있으면 `loop next`가 스스로 늘린다. 실패 시도 소진은 진단 절차([continuous.md](continuous.md) "진단 절차") 후 `loop renew --task <id> --auto --decision <json>`. `allowed`가 false일 때만 보고한다 |
+| `queue step limit reached; use loop renew --queue --extra-attempts` / `queue active-time limit reached; use loop renew --queue --extra-minutes` | queue budget 소진(`PAUSED_LIMIT`) | 묻지 않는다. `auto_renew.mode`가 `progress`면 `loop next`. `diagnosed`면 task가 끝나지 않은 원인을 진단한 뒤 `loop renew --queue --auto --decision <json>`. `allowed`가 false일 때만 보고한다 |
 | `Interrupted verification reservation; inspect processes then loop renew --task to settle budget` | run 도중 프로세스가 죽음 | 남은 check 프로세스와 소유권 확인 → 종료된 실행의 효과 조사 → 이미 승인된 복구/예산 요청 범위에서 `loop renew --task`. 살아 있는 다른 작업은 종료하지 않음 |
-| `same-failure limit reached` / `external retry limit reached` | 동일 failure fingerprint 3회 / 외부 BLOCKED 연속 2회 | 재시도를 멈추고 원인과 log 를 사용자에게 보고한다. 사용자가 원인을 밝혀 재개를 요청하면 그 사유로 `loop renew --task` 를 한 번 한다 |
-| `Unfinished action; inspect status and recover explicitly` (`BUSY`) | 완료되지 않은 lease | 작업을 마쳤으면 `loop complete --token <t> --outcome <o> --decision <json>`, 세션이 끊겼으면 `loop status` 로 token·프로세스 확인 후 `loop recover --token <t> --reason "<inspection notes>"` → `loop retry --task <id> --reason "<what changed>"` |
-| `Task state changed during action; recover explicitly` / `Task revision changed...` / `Task scope changed...` | lease 중 수동 `run`/`transition`/`revise`/문서 편집 | `loop recover` → `loop retry`. lease 중에는 코드만 편집한다 |
+| `same-failure limit reached` / `external retry limit reached` | 동일 failure fingerprint 3회 / 외부 BLOCKED 연속 2회 | 시험 삼아 고치기를 멈춘다. 자기 가설을 적고 `pipeline-diagnostician`의 독립 가설과 맞춘 뒤 원인을 고친다. check 명령을 직접 돌려 확인하고 `loop renew --task <id> --auto --decision <json>`. `auto_renew.allowed`가 false인 정지나 프로젝트 밖 원인은 사용자에게 보고한다. `autonomy.renewals: user`면 사용자 요청으로만 푼다 |
+| `An agent action from another or an ended session is unfinished` (`BUSY`) | 다른 세션이 받은 에이전트 lease | 그 세션이 더 일하지 않는지 확인한다. `loop recover --token <t> --reason "<inspection notes>"` → `loop next`. 액션이 다시 제안된다 |
+| `Unfinished action must be completed or recovered first` | lease가 열린 채 retry/renew | 같은 세션이면 `loop next`가 액션을 다시 내준다. 마치고 `loop complete`. 끊긴 세션이면 `loop recover` |
+| `Task state changed during action; recover explicitly` / `Task revision changed...` / `Task scope changed...` | lease 중 수동 `run`/`transition`/`revise`/문서 편집 | `loop recover` → `loop next`. lease 중에는 코드만 편집한다 |
+| `<id> is waiting on the user; report to the user` | 사용자 몫 대기에 retry. 승인 대기, `blocked` 완료, 진척 없는 실패 3회가 그 예다 | 사용자에게 보고한다. 답을 받은 뒤 `loop renew --task <id> --reason "<사용자의 말>"` → `loop next` |
+| `This same failure was already released N time(s) after a diagnosis` | 진단 후 같은 실패가 `autonomy.same_failure_releases`번 넘게 되풀이 | 진단 결정 파일들과 실패 run을 사용자에게 보고한다. 수정이 원인을 잡지 못한 것이다 |
+| `automatic releases since the last user renewal reached the cap` | 자동 갱신이 `autonomy.max_auto_renewals`번에 닿음 | 진척과 남은 원인을 사용자에게 보고한다. 사용자 갱신 뒤 다시 센다 |
 | `Review changed source; do not approve unverified changes` | REVIEW action 중 트리가 변함(outcome 과 무관하게 거부) | 리뷰 중 만든 편집을 되돌린 뒤 `--outcome changes_required` 로 complete → 수정은 이어지는 `REPAIR` action 에서 |
 | `Revision differs from authorized queue; scope must be reconciled explicitly` | queue 시작 후 `revise` | `loop reconcile --task <id> --reason "<why>"` (`revise` 로 만든 DRAFT revision 이어야 함) |
 | `Queue already exists; resume it, or use loop renew...; never reset history` | `loop start` 중복 | `loop next` 로 이어간다. `AUTOPILOT.json` 삭제 금지 |
@@ -128,6 +132,6 @@
 - `STATE.md` 의 status, run pointer, `iteration` 카운터, `AUTOPILOT.json` 을 손으로 편집
 - 테스트/lint 규칙을 약화·삭제·skip 하거나 `min_tests`·`timeout_seconds` 를 통과용으로 조정
 - 변경을 넣은 뒤 Baseline 재캡처, 또는 증거(`Reports/Pipeline/*`, `LOCAL_REVIEW-*`, `USER_APPROVAL-*`) 삭제·수정
-- 사용자 지시 없이 `loop renew`, 사용자가 말하지 않은 동의로 `approve`
+- 진단 없이 `loop renew --auto`, `--auto` 없이 사용자 지시도 없는 `loop renew`, 사용자가 말하지 않은 동의로 `approve`
 - `.pipeline-locks/*.lock` 을 PID 확인 없이 삭제, `ARCHIVE_PENDING.json`·`.pipeline-upgrades/` 삭제
 - 막힌 task 를 지우고 같은 id 로 재생성, `web_pipeline/` 엔진 파일 수정

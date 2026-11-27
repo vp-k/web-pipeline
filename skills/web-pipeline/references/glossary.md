@@ -38,7 +38,7 @@ test report 의 test status: `passed` `failed` `error` `skipped`.
 | `PASS` / `FAIL` | `validate`, `run`, `init`; `FAIL` 은 모든 오류 envelope |
 | `RECORDED` | `review`, `approve` |
 | `ARCHIVED` / `RECOVERED` | `archive` / `archive --recover`, `loop recover` |
-| `STARTED` `IDLE` `BUSY` `PAUSED_LIMIT` `WAITING` `ACTION_REQUIRED` `CONTINUE` `COMPLETE` `RENEWED` | `loop` (아래) |
+| `STARTED` `IDLE` `BUSY` `PAUSED_LIMIT` `WAITING` `ACTION_REQUIRED` `CONTINUE` `COMPLETE` `RENEWED` `STOPPED` | `loop` (아래) |
 
 ## Loop
 
@@ -60,7 +60,9 @@ test report 의 test status: `passed` `failed` `error` `skipped`.
 | `repair` | REPAIR 액션 응답 키. 실패한 run의 check와 로그, 또는 변경을 요구한 리뷰 결정 |
 | `completion_gate` | `queue`(기본) · `merge`(모든 활성 task DONE + 정리된 checkout 요구) |
 | lease / token | `loop next` 가 에이전트 행동에 발급하는 단일 점유권. revision, state hash, fingerprint, tree digest 에 묶임. token 은 `complete`/`recover` 에 그대로 전달 |
-| waiting | 큐 item 에 저장된 차단 사유. `loop retry` 로만 해제 |
+| waiting | 큐 item 에 저장된 차단 사유와 `owner`. 에이전트 몫은 `loop retry`, 사용자 몫은 `loop renew --task --reason` 으로 해제 |
+| owner | 대기를 풀 주체. `agent`, `user`, `dependency`. 에이전트 몫 실패나 중단이 진척 없이 3번 이어지면 `user` 가 된다 |
+| resume / handoff | `resume` 은 에이전트 몫이 남았는지. false 면 `handoff` 에 사용자에게 보고할 항목이 담긴다. `.pipeline-locks/loop-state.json` 에도 남아 플러그인 훅이 읽는다 |
 
 ## Clarification (`clarification-report`)
 
@@ -152,6 +154,8 @@ test report 의 test status: `passed` `failed` `error` `skipped`.
 | domain | 12개 고정 어휘. `project.supported_domains` 는 그 부분집합 |
 | budget | task: `iteration_limits`(`total_attempts` 5, `same_failure` 3, `external_retries` 2, `elapsed_minutes` 120). queue: `max_steps`, `elapsed_minutes`. 누적 시간은 새 도입 `time_budget_mode: warn`에서 경고, 기존 미지정은 enforce |
 | renewal | `loop renew` 가 남기는 가산 기록. 사용량을 리셋하지 않는다. 한도에 닿은 `same_failure`/`external_retries` 정지만 풀고 푼 횟수를 남긴다 |
+| auto renewal | 루프가 스스로 남기는 renewal. `mode: progress`는 검증된 진척 뒤 소진된 예산을 늘린다. `mode: diagnosed`는 독립 진단 결정 파일을 해시로 묶고, 같은 실패는 `autonomy.same_failure_releases`번(기본 2)까지, 사용자 갱신 사이에는 `autonomy.max_auto_renewals`번(기본 4)까지만 푼다 |
+| pipeline-diagnostician | 한도 정지의 원인을 새 컨텍스트에서 독립적으로 가설 세우는 읽기 전용 에이전트. 승인자가 아니다 |
 | Phase task | `SCOPE.json` `level: phase`. DONE member 들의 check 합집합을 현재 트리에서 재검증 |
 | implementation group | plan 의 `{phase, order}`. member 전원이 Baseline/진입 gate 를 마친 뒤 `order` 순으로 구현 |
 | migration class | `none` T0 · `reversible` T2 · `backward_compatible` T3 · `destructive`/`irreversible` T4. `none` 외에는 `database_schema`, 뒤 둘은 `destructive_migration` 보호 변경이 자동 추가 |

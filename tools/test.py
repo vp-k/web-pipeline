@@ -26,6 +26,9 @@ TESTS = ROOT / 'tests'
 
 def run_file(path: Path) -> tuple[str, int, float, str]:
     environment = dict(os.environ)
+    # The loop marker records the Claude Code session; a suite run from a session must not inherit it.
+    for name in ('CLAUDE_CODE_SESSION_ID', 'WEB_PIPELINE_NO_AUTORESUME'):
+        environment.pop(name, None)
     # Test modules import each other as `tests.<name>` and the engine as `web_pipeline`.
     environment['PYTHONPATH'] = os.pathsep.join(filter(None, [str(KIT), str(ROOT), environment.get('PYTHONPATH')]))
     environment['PYTHONDONTWRITEBYTECODE'] = '1'

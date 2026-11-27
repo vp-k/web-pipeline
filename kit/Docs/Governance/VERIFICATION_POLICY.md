@@ -71,12 +71,14 @@ profile it was reserved for, or at Full for a reservation an older engine made. 
 not wall time since the first run. Baseline/Policy/Release retain their phase gates
 and command timeouts; they do not spend the Fast/Full failed-run budget.
 
-New adoption defaults to `time_budget_mode: warn`: cumulative time produces a warning, not a stop or another permission prompt. Missing mode in older configurations retains enforce. Individual command timeouts remain effective. Reaching an enforced limit pauses automatic work. User-requested `loop renew --task ...`
+New adoption defaults to `time_budget_mode: warn`: cumulative time produces a warning, not a stop or another permission prompt. Missing mode in older configurations retains enforce. Individual command timeouts remain effective. Reaching an enforced limit pauses the task until a renewal. `loop renew --task ...`
 appends additional minutes/failed-attempt budget without rewriting initial limits,
 past usage or source fingerprints. Revision preserves all budget history. Renew
 does not approve exceptions or grant readiness. A same-failure or external-retry stop
-that was reached is released only by a user-requested task renewal naming the cause;
-the grant records the released counts, and a count below its stop is kept. There is
+that was reached is released only by a task renewal with a recorded reason: the user's,
+or, under `autonomy.renewals: autonomous`, an independent diagnosis bound to a recorded
+run of the task, at most `autonomy.same_failure_releases` times per failure and
+`autonomy.max_auto_renewals` times between user renewals. The grant records the released counts, and a count below its stop is kept. There is
 no other reset. Old accounting migrates explicitly through renew with its
 original block and evidence hashes retained; see the continuous runbook.
 

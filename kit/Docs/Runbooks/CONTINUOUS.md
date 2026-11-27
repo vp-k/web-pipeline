@@ -7,9 +7,11 @@ python -m web_pipeline loop start --plan Docs/Work/loop-plan.json
 python -m web_pipeline loop status
 python -m web_pipeline loop next
 python -m web_pipeline loop complete --token <issued-token> --outcome implemented --decision Docs/Work/WEB-101/decision-001.json
-python -m web_pipeline loop retry --task WEB-101 --reason "Required human review was attached and verified"
+python -m web_pipeline loop retry --task WEB-101 --reason "Restarted the local database the cached wait named"
+python -m web_pipeline loop renew --task WEB-101 --auto --decision Docs/Work/WEB-101/diagnosis-001.json
 python -m web_pipeline loop renew --queue --reason "User requested another bounded interval" --extra-minutes 120
 python -m web_pipeline loop renew --task WEB-101 --reason "User requested additional failed-run budget" --extra-attempts 5
+python -m web_pipeline loop stop --reason "User: pause after this task"
 ```
 
 ## Start a queue
@@ -24,7 +26,7 @@ Sequential execution uses the current checkout and one action lease. It does not
 
 ## The next/complete cycle
 
-`next` issues one leased action for one worker (execution label `--worker`, default `claude`; `prepare --implementer` uses the same default). The agent performs it, then acknowledges with `complete --token ... --outcome prepared|implemented|reviewed|changes_required|blocked --decision ...`. `complete` returns CONTINUE; it never grants approval. Call `next` again on CONTINUE. Process all runnable authorized work before ending the turn. The active host must keep requesting `next` and performing actions; an exited host must be restarted or resumed explicitly, because the engine cannot wake a stopped Claude Code session.
+`next` issues one leased action for one worker (execution label `--worker`, default `claude`; `prepare --implementer` uses the same default). The agent performs it, then acknowledges with `complete --token ... --outcome prepared|implemented|reviewed|changes_required|blocked --decision ...`. `complete` returns CONTINUE; it never grants approval. Call `next` again on CONTINUE. Process all runnable authorized work before ending the turn. The active host must keep requesting `next` and performing actions until a response says `resume: false`; see [Keep going without stopping](#keep-going-without-stopping). The engine cannot wake a stopped Claude Code session: an exited host must be restarted or resumed explicitly.
 
 Planning gates apply inside the cycle: new and revised tasks need [planning analysis and resolved questions](CLARIFICATIONS.md), and PLAN cannot be acknowledged as prepared until that gate passes. New ambiguity during IMPLEMENT/REPAIR requires a blocked acknowledgement before changing bound documents, followed by the normal revise/reconcile flow. `loop retry` never supplies an answer or waives the planning gate.
 
@@ -38,9 +40,23 @@ Shipped adoption uses `approval_policy: standard`. Ordinary unprotected T0–T2 
 
 ## Outcomes and exit codes
 
-`next` returns ACTION_REQUIRED, BUSY, WAITING, PAUSED_LIMIT or COMPLETE. Blocked tasks can be skipped only when the next task's dependencies and gates permit it. Retry after new external evidence clears scheduling wait only, not an engine gate or budget. Task-only budget exhaustion also returns PAUSED_LIMIT when all remaining waits are budget-related.
+`next` returns ACTION_REQUIRED, BUSY, WAITING, PAUSED_LIMIT or COMPLETE. Blocked tasks can be skipped only when the next task's dependencies and gates permit it. `loop retry` after the cause is fixed clears a cached agent-owned wait only, not an engine gate or budget, and refuses a user-owned wait. Approval waits are not cached: `next` recomputes them, so a recorded approval needs no retry. Task-only budget exhaustion also returns PAUSED_LIMIT when all remaining waits are budget-related.
 
-WAITING, BUSY, PAUSED_LIMIT and FAIL return a nonzero CLI exit from loop actions. Other handled commands may return zero without completing work; consume the JSON status and continue on CONTINUE. `loop status` is a read-only query: it shows queue and task accounting and always exits zero, whatever the queue status.
+WAITING, BUSY, PAUSED_LIMIT and FAIL return a nonzero CLI exit from loop actions unless the response says `resume: true`; a wait the agent can work on is not a stop. Other handled commands may return zero without completing work; consume the JSON status and continue on CONTINUE. `loop status` is a read-only query: it shows queue and task accounting and always exits zero, whatever the queue status.
+
+## Keep going without stopping
+
+Every loop action response carries `resume`. It is true while an action or a wait belongs to the agent, and false when only a person can move the queue.
+
+- Each wait in a WAITING or PAUSED_LIMIT response names an `owner` and an `instruction`. `agent`: a machine failure, an interrupted action, or a budget stop the loop may release after a diagnosis. `user`: an approval, an open question, a revised scope, a budget stop past its automatic bounds, or a problem that repeated without progress. `dependency`: another queued task or the implementation group must move first; it clears by itself.
+- While `resume` is true, work the agent-owned waits first, call `next` again and do not end the turn. When it is false the response lists `handoff` entries: report all of them to the user in one message, then end the turn. `next` continues after their answers.
+- Three machine failures or interruptions of one task in a row without progress hand that task to the user. An executed transition, a recorded decision, a reconcile or a user renewal resets the count. After the user answers, release the task with `loop renew --task ID --reason "<their answer>"`; `loop retry` refuses a user-owned wait.
+- A same-failure or external-retry stop met by a machine action stays a budget stop, not a stall, and keeps the diagnosed release path in [Budgets and renew](#budgets-and-renew).
+- Every loop command writes its result to `.pipeline-locks/loop-state.json`, with the Claude Code session id when one is set. The plugin's Stop hook reads it and blocks the end of a turn only for the session that wrote it, while `resume` is true, no background task runs and `WEB_PIPELINE_NO_AUTORESUME` is unset. It hands back the last instruction, and lets the turn end after three blocks on an unchanged loop state. Any hook failure lets the turn end.
+- The plugin's SessionStart hook tells the same session to continue the loop after a startup, resume, clear or compaction; other sessions get a status hint. The hooks are not a daemon: they act only inside a live session and cannot wake one that has ended.
+- The marker's instruction reaches only the session that wrote it. Other sessions get the task counts and a status token, so a marker shipped inside a cloned repository cannot put text into a session.
+- The hooks start Python from PATH and never run a program the project tree names or holds. Without Python on PATH they do nothing.
+- `loop stop --reason "<the user's words>"` pauses the automatic resume, only at the user's request. It changes no queue or task, and the next `loop next` resumes.
 
 ## Choice and evidence trail
 
@@ -49,7 +65,7 @@ WAITING, BUSY, PAUSED_LIMIT and FAIL return a nonzero CLI exit from loop actions
 - EXECUTED records actual transitions/run IDs/results. WAIT/WAITING record gate and dependency reasons.
 - LEASE_END records the completed/recovered lease token and charged active seconds. Queue RENEW events mirror additive grants; task grants live in `STATE.iteration.renewals` with usage/migration/settlement evidence.
 - DECISION requires a schema-valid choice, rationale, nonempty alternatives and risks array, plus before/after identities. AI review decisions are advisory, bound to the validated completion summary; they cannot satisfy a user receipt or a human signature.
-- RECOVER, RETRY and RECONCILE record why execution or scope resumed. History is preserved through the CLI but is not cryptographically trusted against a filesystem writer. Retain checkpoints with original reports in protected storage for independent audit.
+- RECOVER, RETRY and RECONCILE record why execution or scope resumed. A RECOVER with `auto: true` is an interrupted machine action that `next` settled by itself; SETTLE is a leftover verification reservation it settled. A WAIT names its `owner`. History is preserved through the CLI but is not cryptographically trusted against a filesystem writer. Retain checkpoints with original reports in protected storage for independent audit.
 
 Example decision:
 
@@ -72,11 +88,17 @@ After a user-authorized scope change, use `revise` then `loop reconcile --task .
 
 ## Leases and recovery
 
-A lease is persisted before execution. A second `next` returns BUSY, and stale or duplicate complete tokens are rejected. There is no automatic lease expiration or blind action replay. After inspecting actual effects and verifying no other worker/process remains, run `loop recover --token ... --reason ...`, then retry when safe. Crash recovery preserves steps, task attempts and code; exactly-once side effects are not promised. The cooperative lease does not police arbitrary filesystem writers or unrelated engine commands.
+A lease is persisted before execution, and stale or duplicate complete tokens are rejected. When `next` meets an open lease:
 
-An abandoned lease is charged from claim to explicit recovery. Without a heartbeat there is no evidence to separate offline time from active work while it remained claimed; recover is conservative, not an automatic idle subtraction. For a planned pause, finish the action or complete it as blocked before leaving the session.
+- A machine lease outlived its process, because a machine action holds the queue lock for its whole run. `next` settles its interrupted verification reservation, records RECOVER with `auto: true`, closes the lease and offers the action again. If another process still holds the task lock, it returns BUSY.
+- An agent lease issued to the same Claude Code session comes back as ACTION_REQUIRED with `resumed: true` and the same token. Inspect the working tree, finish the action and complete it. If complete refuses because the state moved, recover with that token, then call `next`.
+- An agent lease from another session, or from one without a session id, returns BUSY. After inspecting actual effects and verifying no other worker/process remains, run `loop recover --token ... --reason ...` and `loop next`; the action is offered again without a retry.
 
-Verification reserves an unresolved/non-PASS attempt before executing. A crash leaves `pending_run`; later runs refuse to start until it is inspected. Inspect and release a process lock only after proving no process owns it (`locks --clear-stale` removes locks whose owner is provably gone); renew never steals locks.
+There is no blind action replay. Crash recovery preserves steps, task attempts and code; exactly-once side effects are not promised. The cooperative lease does not police arbitrary filesystem writers or unrelated engine commands.
+
+An abandoned lease is charged from claim to its recovery, whether `next` settled it or `recover` did. Without a heartbeat there is no evidence to separate offline time from active work while it remained claimed; recover is conservative, not an automatic idle subtraction. For a planned pause, finish the action or complete it as blocked before leaving the session.
+
+Verification reserves an unresolved/non-PASS attempt before executing. A crash leaves `pending_run`; later runs refuse to start until it is settled. `next` settles it for a queued task when no process holds the task lock; otherwise it needs process inspection and a user task renewal. Inspect and release a process lock only after proving no process owns it (`locks --clear-stale` removes locks whose owner is provably gone); renew never steals locks.
 
 Checks must finish their descendants. Windows commands start inside a Job Object before their first instruction; timeout and exit cleanup terminate the job tree. A command abandoning a running descendant fails even if the parent exits zero. POSIX uses a dedicated process group and kills it after parent exit or timeout. This is lifetime containment for cooperative verification commands, not a sandbox for malicious commands that deliberately escape POSIX sessions.
 
@@ -90,14 +112,21 @@ In enforce mode, a conclusive budget-only interruption stays BLOCKED but refunds
 
 Same-failure identity includes normalized retained error output. Different failures sharing exit code 1 do not accumulate as the same defect; timestamps, durations, PIDs and ordinary progress output do not disguise an unchanged error. Recorded failed attempts, external retries, existing stop counters and renewal rules are unaffected by engine updates; installing an update does not erase historical usage or authorize retrying an already exhausted guard.
 
-Renew procedure:
+Under `autonomy.renewals: autonomous`, the default, spent budgets continue without a user question:
+
+- Progress grant: when the queue's step or time budget, or a task's time budget, is spent and work moved forward since that budget's last grant, `next` adds one more original interval by itself and records RENEW with `mode: progress`. Only a finished task renews queue steps; a passing run, a DONE or a recorded agent result renews time.
+- Diagnosed grant: a reached same-failure or external-retry stop, spent failed attempts, or a spent budget without progress needs a diagnosis. The wait's `auto_renew` says whether it is allowed and names the command. Write a root-cause hypothesis from the repair log, then ask the plugin's `pipeline-diagnostician` agent for an independent one. If they disagree, run one rebuttal round and one experiment that tells them apart. Fix the cause and rerun the failing check. Save the diagnosis as a decision JSON whose `evidence` includes a file from a recorded run of the stopped work, such as its `summary.json`, and whose `consulted` names the diagnostician. Run `loop renew --task ID --auto --decision <file>` (or `--queue`), then `next`.
+- Bounds: one failure fingerprint is released at most `autonomy.same_failure_releases` times (default 2), and at most `autonomy.max_auto_renewals` diagnosed grants (default 4) follow each user renewal; a finished task also resets the queue count. Past a bound, the wait belongs to the user.
+- Legacy accounting, an interrupted verification reservation that `next` could not settle, and DONE work never renew automatically. `autonomy.renewals: user` keeps every renewal with the user.
+
+User renew procedure:
 
 1. Inspect `loop status`, task STATE, diffs, original reports and running processes. Complete or explicitly recover an open lease first. Do not renew under a live worker. A task can be renewed without an existing queue; queue renewal needs one.
 2. Use the user's explicit request to resume with a bounded additional budget; if already given, do not ask again. Time warnings in warn mode need no renewal. Record that reason via `loop renew --queue` or `loop renew --task ID`. They are exclusive targets; if both limits are exhausted, renew each separately. No trust file or human name is needed. Each grant accepts 0–1440 extra minutes and 0–1000 extra attempts, with at least one positive; queue extra-attempts means additional steps. A task renewal that releases a reached failure stop needs no extra budget.
-3. The original config/plan is unchanged. Effective budget is original limit plus the sum of `renewals`; usage, initial timestamps and old grants are not reset. Inspect `remaining_limit`. Renew does not clear cached external waits, approvals, exceptions, scope or failed verification. A task renewal releases a `same_failure` or `external_retries` stop the task reached and records the released counts in the grant; a count below its stop is kept. Report the cause and log first; renew for a reached stop only when the user asks, naming the cause.
-4. Use `loop next` again. For an old cached wait whose cause is actually resolved, use `loop retry --task ... --reason ...` first. Never renew automatically in an unlimited loop; a generic earlier keep-going request is not repeated renewal authorization. Revising does not create fresh budget.
+3. The original config/plan is unchanged. Effective budget is original limit plus the sum of `renewals`; usage, initial timestamps and old grants are not reset. Inspect `remaining_limit`. Renew does not clear other cached waits, approvals, exceptions, scope or failed verification; a task renewal clears only that task's cached budget stop and, for a user renewal, a wait owned by the user. A task renewal releases a `same_failure` or `external_retries` stop the task reached and records the released counts in the grant; a count below its stop is kept. When the diagnosed path is not allowed, report the cause and log first; a user renewal for a reached stop names the cause the user accepted.
+4. Use `loop next` again. For a cached agent-owned wait whose cause is actually resolved, use `loop retry --task ... --reason ...` first. A user-owned wait is released by `loop renew --task ID --reason "<the user's answer>"`, with no extra budget. The loop renews by itself only through the progress and diagnosed grants above, within their bounds; a generic earlier keep-going request is not a user renewal. Revising does not create fresh budget.
 
-Task renew settles its budget using the retained summary, or conservatively charges elapsed time and keeps a failed attempt at the reserved profile, or Full for an older reservation, if no summary survived. It does not restore a completion pointer or replay the command. It changes the same-failure and external counters only to release a stop the task reached.
+A user task renewal settles its budget using the retained summary, or conservatively charges elapsed time and keeps a failed attempt at the reserved profile, or Full for an older reservation, if no summary survived. It does not restore a completion pointer or replay the command. It changes the same-failure and external counters only to release a stop the task reached.
 
 ## Connected implementation order
 
@@ -105,7 +134,7 @@ For coupled provider/consumer work, the queue supports explicit `implementation_
 
 ## Commit points and repair causes
 
-The shared working tree is committed by the user, not the engine. When every DONE task in the queue is in the tree and no unfinished queued task has begun implementing, a `next` response carries `commit_point` with the task IDs, a commit `message` and an `instruction`. A COMMIT_POINT event records it, so each DONE revision is offered once. Ask the user once, when the queue starts, whether to commit at each point or once at the end; when they chose per task, check `git status` and commit with that message, then continue. A commit changes no evidence: `base_ref` is a pinned commit and the tree digest covers file contents, not history. Once another task has started implementing, no point is offered, so a commit never mixes finished and unfinished work.
+The shared working tree is committed by the user, not the engine. When every DONE task in the queue is in the tree and no unfinished queued task has begun implementing, a `next` response carries `commit_point` with the task IDs, a commit `message` and an `instruction`. A COMMIT_POINT event records it, so each DONE revision is offered once. Do not stop to ask how to commit. Commit at each point only when standing instructions or the project's CLAUDE.md require it: check `git status`, commit with that message, then continue. Otherwise collect the messages for the final report. A commit changes no evidence: `base_ref` is a pinned commit and the tree digest covers file contents, not history. Once another task has started implementing, no point is offered, so a commit never mixes finished and unfinished work.
 
 A REPAIR action carries `repair`: the failed run's ID, profile and failing checks with their reasons, exit codes and logs, or the review decision that asked for changes. Start from that cause.
 
@@ -117,4 +146,4 @@ Old records without `budget_version` remain readable. `loop renew` explicitly co
 
 ## Diagnose before stopping
 
-Follow [CONTINUATION.md](CONTINUATION.md). ACTION_REQUIRED is an agent action, not user permission. WAITING/FAIL first require diagnosis and authorized recovery. Only unresolved external decisions/resources, hard limits or the user's stop require yielding. A routine repair or Git conflict resolution within the request does not require another permission question.
+Follow [CONTINUATION.md](CONTINUATION.md). ACTION_REQUIRED is an agent action, not user permission. WAITING/FAIL first require diagnosis and authorized recovery. Only unresolved external decisions/resources, hard limits or the user's stop require yielding. A routine repair or Git conflict resolution within the request does not require another permission question. A budget stop whose `auto_renew` is allowed is diagnosed and released by the agent, not asked about. End the turn only when `resume` is false, and then report every `handoff` entry in one message. Pause the automatic resume only at the user's request, with `loop stop`.

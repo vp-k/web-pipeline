@@ -20,7 +20,7 @@
 4. **명확한 승인을 받은 뒤** 요청 JSON에 `outcome: "APPROVED"`, 실제 `user_message`, 실제 `presented_scope`, 사실대로의 `source_reference`를 더해 `Docs/Work/<TaskId>/` 아래에 저장하고:
    `python -m web_pipeline approve --task <TaskId> --record <파일>`
    그 다음 평소대로 재검증·전이한다.
-5. 큐가 승인 대기로 멈춰 있었다면 `loop retry --task <TaskId> --reason "..."` 후 `loop next`.
+5. 큐가 승인 대기로 멈춰 있었다면 `loop next`만 부른다. 승인 대기는 매번 다시 계산되므로 retry가 필요 없다.
 
 ## 승인으로 취급하지 않는 것
 

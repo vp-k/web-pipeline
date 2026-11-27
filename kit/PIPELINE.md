@@ -45,7 +45,7 @@ Start every session with `python -m web_pipeline status`. It is read-only and re
 - A failed required gate or Git command blocks dependent progress, not authorized repair: keep the error, diagnose and resolve it in the same request before unrelated work. Never hide a nonzero exit, discard changes or start a replacement queue to get around a failure.
 - If a command reports a held lock, run `python -m web_pipeline locks`. A lock whose process is gone is reclaimed automatically; never delete a lock whose process is alive.
 
-Read [CONTINUATION.md](Docs/Runbooks/CONTINUATION.md) before treating a diagnostic as a user stop. In `time_budget_mode: warn`, elapsed-time warnings do not require renewal. Hard retry/step limits remain.
+Read [CONTINUATION.md](Docs/Runbooks/CONTINUATION.md) before treating a diagnostic as a user stop. In `time_budget_mode: warn`, elapsed-time warnings do not require renewal. Hard retry/step limits remain, but a spent budget or reached stop is not a question for the user: the loop renews from verified progress, and the agent releases a stop after an independent diagnosis within the `autonomy` bounds. End the turn only when a loop response says `resume: false`.
 
 ## Work rhythm
 

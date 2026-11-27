@@ -101,8 +101,8 @@ it is not permission to delete tests or change command requirements. Conditions 
 any request must be resolved PASS evidence references and SHA256 hashes before
 recording. A promise to resolve a condition later is not approval.
 
-After resolving a queue's approval wait, use `loop retry --task ... --reason ...`
-and `loop next`. Revalidate instead of manually editing status. On withdrawal,
+After resolving a queue's approval wait, call `loop next`; it recomputes the
+approval, so no retry is needed. Revalidate instead of manually editing status. On withdrawal,
 stop and `revise --reason ...`; retain old receipts and get fresh decisions.
 
 ## Production remains separate

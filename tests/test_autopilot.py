@@ -85,7 +85,7 @@ class AutopilotTests(unittest.TestCase):
         self.assertEqual('REVIEW', state['status'])
         summary = json.loads((self.root / 'Reports/Pipeline' / state['full_run'] / 'summary.json').read_text())
         self.f.sign_review(summary)  # ephemeral fixture key, never a real approval
-        autopilot.retry(self.root, self.f.task, 'Fixture human signature attached')
+        # A missing approval is recomputed on every call, so the signature alone lets the loop go on.
         self.assertEqual('COMPLETE', self.next()['status'])
         self.assertEqual('DONE', read_state(self.root, self.f.task)['status'])
         events = autopilot.status(self.root)['events']
@@ -182,8 +182,7 @@ class AutopilotTests(unittest.TestCase):
         self.assertEqual(status['steps'], autopilot.status(self.root)['steps'])
         with self.assertRaises(PipelineError):
             self.complete(ticket)
-        self.assertEqual('WAITING', self.next()['status'])
-        autopilot.retry(self.root, self.f.task, 'No unfinished external process')
+        # Recovery settles the action and loop next offers it again; no retry is needed.
         self.assertEqual('IMPLEMENT', self.next()['action'])
 
     def test_queue_limit_persists_across_retries_and_start_rejected(self):
@@ -259,17 +258,20 @@ class AutopilotTests(unittest.TestCase):
         with self.assertRaises(PipelineError):
             self.next()
 
-    def test_interrupted_machine_action_retains_lease_before_execution(self):
+    def test_interrupted_machine_action_is_settled_and_rerun_by_next(self):
         self.begin()
         with patch('web_pipeline.autopilot.run_profile', side_effect=RuntimeError('Injected process interruption')):
             with self.assertRaises(RuntimeError):
                 self.next()
         status = autopilot.status(self.root)
         self.assertEqual('Baseline', status['lease']['action'])
-        self.assertEqual('BUSY', self.next()['status'])
         self.assertEqual(1, status['steps'])
-        autopilot.recover(self.root, status['lease']['token'], 'Confirmed injected failure before verification started')
-        self.assertEqual(1, autopilot.status(self.root)['steps'])
+        # The loop lock covers a whole machine action, so a lease met by loop next outlived its process.
+        self.assertEqual('IMPLEMENT', self.next()['action'])
+        recovered = [e for e in autopilot.status(self.root)['events'] if e['kind'] == 'RECOVER']
+        self.assertEqual([(True, 'Baseline')], [(e.get('auto'), e['action']) for e in recovered])
+        with self.assertRaises(PipelineError):
+            autopilot.recover(self.root, status['lease']['token'], 'The lease was already settled by loop next')
 
 
 if __name__ == '__main__':

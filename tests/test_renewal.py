@@ -401,7 +401,7 @@ class RenewalTests(unittest.TestCase):
         after = autopilot.status(self.root)
         self.assertEqual(60, after['budget']['active_seconds'])
         self.assertEqual(before['steps'], after['steps'])
-        self.assertEqual('WAITING', self.f.next()['status'])
+        self.assertEqual('IMPLEMENT', self.f.next()['action'])  # offered again, without a retry
 
     def test_interrupted_run_reservation_is_settled_without_false_pass(self):
         self.start_task()

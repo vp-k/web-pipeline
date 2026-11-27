@@ -292,8 +292,9 @@ def check(root: Path, profile: str | None = None, base_ref: str | None = None) -
                     'configuration and base, so this run repeated it: read the log and change the code before the next check. '
                     'Rerun unchanged code only after naming the environment change. Do not commit a failing check.')
         if facts['same_failure'] >= limit:
-            hint += (f" The same failure came back {facts['same_failure']} times with no wider pass between: stop trial edits, "
-                     'find the root cause from the log, or ask the user.')
+            hint += (f" The same failure came back {facts['same_failure']} times with no wider pass between: stop trial edits. "
+                     'Find the root cause from the log: write your hypothesis, have the pipeline-diagnostician form one independently, '
+                     'fix the cause both agree on, then check again. Ask the user only when the cause is outside the project.')
     elif tracked:
         hint = 'Checks pass, but the change touches T4 paths: move it to a tracked task (new ...) before release.'
     elif profile == 'Fast':

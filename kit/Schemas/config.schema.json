@@ -6,6 +6,10 @@
   "properties": {
     "boundaries": {"type": "object"},
     "approval_policy": {"enum": ["standard", "strict"]},
+    "autonomy": {"type": "object", "additionalProperties": false,
+                 "properties": {"renewals": {"enum": ["autonomous", "user"]},
+                                "max_auto_renewals": {"type": "integer", "minimum": 1, "maximum": 10},
+                                "same_failure_releases": {"type": "integer", "minimum": 1, "maximum": 10}}},
     "workflow": {"enum": ["lean", "tracked"]},
     "schema_version": {
       "const": "2.0"

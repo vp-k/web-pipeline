@@ -99,10 +99,11 @@ DONE 은 이력이다. DONE 전이는 완료 봉인을 기록한다. 봉인은 �
 | `loop status` | 큐/lease/budget 조회 | 아니오 | — | 항상 0 (읽기 전용) |
 | `loop next` | 다음 행동 선택·기계 단계 자동 실행 | 예 | `--worker` | `WAITING`/`BUSY`/`PAUSED_LIMIT`/`FAIL`=1 |
 | `loop complete` | 에이전트 행동 결과 보고 | 예 | `--token --outcome --decision <json>` | 0 |
-| `loop recover` | 중단된 lease 해제(재실행 안 함) | 예 | `--token --reason` | 0 |
-| `loop retry` | 외부 조건이 풀린 뒤 waiting 해제 | 예 | `--task --reason` | 0 |
+| `loop recover` | 중단된 lease 정산(재실행 안 함). 다음 `next`가 액션을 다시 제안 | 예 | `--token --reason` | 0 |
+| `loop retry` | 에이전트가 원인을 고친 waiting 해제. 사용자 몫 waiting은 거부 | 예 | `--task --reason` | 0 |
+| `loop stop` | 사용자가 요청한 자동 재개 일시 정지. 큐는 그대로, 다음 `next`가 재개 | 예 | `--reason` | 0 |
 | `loop reconcile` | `revise` 된 task 를 큐에 다시 수용 | 예 | `--task --reason` | 0 |
-| `loop renew` | 사용자가 승인한 추가 예산, 또는 task가 닿은 실패 정지 해제 | 예 | `--task` \| `--queue`, `--reason`, `--extra-minutes`, `--extra-attempts` | 0 |
+| `loop renew` | 추가 실행 예산, 또는 task가 닿은 실패 정지 해제. 승인이 아니다 | 예 | `--task` \| `--queue`, 그리고 `--auto --decision <진단.json>` 또는 `--reason`과 `--extra-minutes`/`--extra-attempts` | 0 |
 
 check 명령의 `argv[0]` 는 PATH/PATHEXT 로 해석되므로 Windows 에서도 `npm`, `npx`, `pnpm` 을 `.cmd` 없이 쓴다.
 
@@ -146,13 +147,19 @@ repeat:
 | `ACTION_REQUIRED` | lease 발급(`token`,`task_id`,`action`). REPAIR 는 `repair` 에 원인을 담는다 | 수행 후 `loop complete`. 턴을 끝내지 않는다 |
 | `CONTINUE` | (`complete`/`retry`/`reconcile` 응답) 확인일 뿐 | `loop next` |
 | `COMPLETE` | 모든 task DONE + gate 통과 | 보고, 필요 시 `archive` |
-| `WAITING` | `scope: workspace`(미완료 Git 작업) 또는 `tasks[].reason` | 원인 해결(승인, 의존성, BLOCKED 등) 후 `loop retry --task --reason` → `next` |
-| `BUSY` | 끝나지 않은 lease 존재 | `loop status` 로 token 확인 → `complete`, 또는 프로세스 점검 후 `loop recover` → `loop retry` |
-| `PAUSED_LIMIT` | queue/task budget 소진 | 강제 한도와 기존 구체적 갱신 요청을 확인. 해당 요청이 있으면 한 번 renew; 없을 때만 추가 예산 질문. warn 시간은 중단 아님 |
+| `WAITING` | `scope: workspace`(미완료 Git 작업) 또는 `tasks[].reason`. 대기마다 `owner`와 `instruction` | `owner`가 `agent`면 원인을 고치고 `instruction`대로 retry 또는 `next`. `user`와 `dependency`는 보고로 모은다 |
+| `BUSY` | 다른 세션의 에이전트 lease, 또는 아직 살아 있는 프로세스 | 그 세션이 끝났음을 확인한 뒤 `loop recover` → `next`. 죽은 기계 lease는 `next`가 스스로 정산한다 |
+| `PAUSED_LIMIT` | queue budget 소진 | 묻지 않는다. `auto_renew`를 따른다. `progress`면 `loop next`, `diagnosed`면 진단 후 `command` 실행. `allowed`가 false일 때만 보고. warn 시간은 중단 아님 |
+| `RECOVERED` | (`recover` 응답) lease 정산 | `resume`이 true면 `loop next`, false면 `handoff` 보고 |
+| `STOPPED` | (`stop` 응답) 자동 재개 일시 정지 | 사용자가 재개를 요청하면 `loop next` |
 | `FAIL` | stderr 오류 | `troubleshooting.md` |
 
+- `owner`: 대기마다 붙는다. `agent`는 에이전트가 풀 대기, `user`는 사람이 답할 대기, `dependency`는 스스로 풀리는 대기다. 에이전트 몫 실패가 진척 없이 세 번 이어지면 `user`가 된다.
+- `resume`: 에이전트 몫의 일이 남았는지. true인 동안 턴을 끝내지 않는다. 플러그인 Stop 훅도 이 값을 본다.
+- `handoff`: `resume`이 false일 때 붙는다. 사용자에게 한 번에 보고할 항목이다.
 - `repair`: 실패한 실행의 `run_id`, `profile`, 실패 check의 `id`·`status`·`reason`·`exit_code`·`log`. 또는 변경을 요구한 리뷰 결정 `review`.
-- `commit_point`: DONE task만 트리에 있고 다른 task가 아직 구현을 시작하지 않은 시점에 붙는다. `tasks`, `message`, `instruction`을 담는다. 같은 revision은 한 번만 제안된다. task별 커밋을 원한 사용자라면 이때 커밋한다. 커밋은 증거를 바꾸지 않는다.
+- `auto_renew`: 한도에 닿은 큐(`PAUSED_LIMIT`, `loop status`)와 WAITING의 task 정지에 붙는다. `allowed`, `mode`(`progress`/`diagnosed`/`user`), `why`, `command`를 담는다. 정지에는 `repair`와 진단 절차를 담은 `instruction`도 붙는다. 절차는 [continuous.md](continuous.md) "예산".
+- `commit_point`: DONE task만 트리에 있고 다른 task가 아직 구현을 시작하지 않은 시점에 붙는다. `tasks`, `message`, `instruction`을 담는다. 같은 revision은 한 번만 제안된다. 상시 지시나 프로젝트 CLAUDE.md가 task별 커밋을 요구할 때만 이때 커밋한다. 묻지 않는다. 커밋은 증거를 바꾸지 않는다.
 
 revision 이 바뀐 task 는 `loop reconcile` 전까지 진행되지 않는다. 완료된 큐는 다음 `loop start` 때 `Docs/Work/AUTOPILOT-<queue_id>.json` 으로 보존된다.
 
