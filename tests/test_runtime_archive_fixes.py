@@ -15,6 +15,19 @@ from web_pipeline.state import archive_task, create_task, policy_check
 from tests import test_archive, test_scopes, test_simplified_approvals
 
 
+def _python_image(job, image):
+    """The real console host, and a Python child standing in for one."""
+    return image == getattr(job, 'console_host', None) or (
+        bool(image) and Path(image).name.lower().startswith('python'))
+
+
+def _parent(seconds):
+    # The child runs outside the temporary folder, so a killed child cannot hold it open.
+    return ('import subprocess, sys, tempfile\nsubprocess.Popen([sys.executable, "-B", "-c", '
+            f'"import time; time.sleep({seconds})"], cwd=tempfile.gettempdir(), stdin=subprocess.DEVNULL, '
+            'stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n')
+
+
 class RuntimeArchiveFixes(unittest.TestCase):
     def test_timeout_kills_descendants_before_their_delayed_write(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -60,6 +73,95 @@ class RuntimeArchiveFixes(unittest.TestCase):
             with patch.object(process_tree.WindowsJob, 'active', lagging):
                 result = _execute({'id': 'unit', 'argv': [sys.executable, '-B', 'bad.py']}, root, root / 'report')
             self.assertEqual(('FAIL', 3, 'exit code 3'), (result['status'], result['exit_code'], result['reason']), result)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows console host')
+    def test_console_host_that_outlives_a_finished_command_is_not_a_descendant(self):
+        # Windows can leave the system console host (conhost.exe) in the job for a moment after the
+        # command ends. Under CPU contention it can still be alive when the engine looks; three
+        # adopted projects patched this check locally. A short-lived child whose image the job
+        # takes for the console host stands in for it.
+        from web_pipeline import process_tree
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            atomic_text(root / 'parent.py', _parent(.3))
+            # Interpreter start-up at idle priority on one core can take seconds; the wait is
+            # what is under test, not its length.
+            with patch.object(process_tree.WindowsJob, 'is_console_host', _python_image, create=True), \
+                    patch.object(process_tree, 'CONSOLE_GRACE', 30, create=True):
+                result = _execute({'id': 'unit', 'argv': [sys.executable, '-B', 'parent.py']}, root, root / 'report')
+            self.assertEqual(('PASS', 0), (result['status'], result['exit_code']), result)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows console host')
+    def test_console_host_grace_is_bounded(self):
+        from web_pipeline import process_tree
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            atomic_text(root / 'parent.py', _parent(30))
+            with patch.object(process_tree.WindowsJob, 'is_console_host', _python_image, create=True):
+                result = _execute({'id': 'unit', 'argv': [sys.executable, '-B', 'parent.py']}, root, root / 'report')
+            self.assertEqual(('FAIL', 'command left running descendant processes'),
+                             (result['status'], result['reason']), result)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows job members')
+    def test_member_that_refuses_its_image_while_ending_is_not_a_descendant(self):
+        # Measured on Windows 11: a member that is ending can answer the image query with
+        # access denied while it still reads as alive, and end within 200 ms. One such answer
+        # failed a passing command in a full test run.
+        import ctypes
+        from ctypes import wintypes
+        from web_pipeline import process_tree
+
+        class Api:
+            def __init__(self, ends):
+                self.ends = ends
+
+            def QueryInformationJobObject(self, handle, kind, ids, size, returned):
+                ids._obj.listed = 1
+                ids._obj.ids[0] = 4242
+                return True
+
+            def OpenProcess(self, access, inherit, pid):
+                return 7
+
+            def IsProcessInJob(self, handle, job, member):
+                member._obj.value = 1
+                return True
+
+            def WaitForSingleObject(self, handle, milliseconds):
+                return 0 if self.ends and milliseconds > 0 else 0x102  # WAIT_OBJECT_0 / WAIT_TIMEOUT
+
+            def QueryFullProcessImageNameW(self, handle, flags, image, size):
+                return False
+
+            def CloseHandle(self, handle):
+                return True
+
+        def job(ends):
+            fake = object.__new__(process_tree.WindowsJob)
+            fake.c, fake.w, fake.api, fake.handle = ctypes, wintypes, Api(ends), 1
+            return fake
+
+        self.assertEqual([], job(ends=True).live_images())
+        self.assertEqual([None], job(ends=False).live_images())
+
+    def test_only_a_known_console_host_waits(self):
+        from web_pipeline import process_tree
+        console = 'C:\\Windows\\System32\\conhost.exe'
+
+        class Job:
+            def __init__(self, *polls):
+                self.polls = list(polls)
+
+            def live_images(self):
+                return self.polls.pop(0) if self.polls else []
+
+            def is_console_host(self, image):
+                return image == console
+        left = process_tree.WindowsJob.descendants_left
+        self.assertFalse(left(Job([console], [console], [])))
+        self.assertTrue(left(Job([None], [])))  # an image that cannot be read gets no grace
+        self.assertTrue(left(Job([console, 'C:\\tools\\node.exe'], [])))
+        self.assertTrue(left(Job(*[[console]] * 1000), grace=.05))
 
     def test_failure_identity_uses_error_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -14,6 +14,12 @@ import subprocess
 import sys
 import time
 
+# A system console host left in the job exits on its own just after its last client; it gets this long.
+CONSOLE_GRACE = 1.0
+# A member that is ending can deny its image while it still reads as alive. It counts
+# as an unknown descendant only if it has not ended within this many milliseconds.
+TEARDOWN_WAIT_MS = 1000
+
 
 class WindowsJob:
     def __init__(self):
@@ -46,9 +52,16 @@ class WindowsJob:
             ('OpenProcess', [w.DWORD, w.BOOL, w.DWORD], w.HANDLE),
             ('IsProcessInJob', [w.HANDLE, w.HANDLE, c.POINTER(w.BOOL)], w.BOOL),
             ('WaitForSingleObject', [w.HANDLE, w.DWORD], w.DWORD),
+            ('QueryFullProcessImageNameW', [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)], w.BOOL),
+            ('GetSystemDirectoryW', [w.LPWSTR, w.UINT], w.UINT),
         ):
             function = getattr(self.api, name)
             function.argtypes, function.restype = args, result
+        system = c.create_unicode_buffer(32768)
+        length = self.api.GetSystemDirectoryW(system, len(system))
+        if not 0 < length < len(system):
+            raise c.WinError(c.get_last_error())
+        self.console_host = os.path.normcase(os.path.join(system.value, 'conhost.exe'))
         self.handle = self.api.CreateJobObjectW(None, None)
         if not self.handle:
             raise c.WinError(c.get_last_error())
@@ -73,13 +86,13 @@ class WindowsJob:
             self.handle, 1, self.c.byref(value), self.c.sizeof(value), None))
         return value.active
 
-    def running(self):
-        """Members that have not terminated yet.
+    def live_images(self):
+        """Image paths of the members that have not terminated yet, None where unreadable.
 
         The active count can still include a member whose process already ended:
         under CPU contention the job's accounting lags the process exit. Each member
         is therefore opened and asked directly. A member that cannot be asked counts
-        as running, so an unknown never becomes a pass.
+        as running with an unknown image, so an unknown never becomes a pass.
         """
         c, w = self.c, self.w
         size = 64
@@ -93,23 +106,57 @@ class WindowsJob:
             if error != 234 or size >= 65536:  # ERROR_MORE_DATA: more members than the buffer holds
                 raise c.WinError(error)
             size = max(size * 2, int(ids.assigned))
-        running = 0
+        live = []  # image paths, None where unknown
         for pid in ids.ids[:ids.listed]:
             handle = self.api.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE, QUERY_LIMITED_INFORMATION
             if not handle:
-                running += c.get_last_error() != 87  # ERROR_INVALID_PARAMETER: the process is gone
+                if c.get_last_error() != 87:  # ERROR_INVALID_PARAMETER: the process is gone
+                    live.append(None)
                 continue
             try:
                 member = w.BOOL()
                 if not self.api.IsProcessInJob(handle, self.handle, c.byref(member)):
-                    running += 1
+                    live.append(None)
                     continue
                 if not member.value:
                     continue  # the id was reused by a process outside this job
-                running += self.api.WaitForSingleObject(handle, 0) != 0  # WAIT_OBJECT_0 means it has ended
+                if self.api.WaitForSingleObject(handle, 0) != 0:  # WAIT_OBJECT_0 means it has ended
+                    image = self._image(handle)
+                    if image is not None or self.api.WaitForSingleObject(handle, TEARDOWN_WAIT_MS) != 0:
+                        live.append(image)
             finally:
                 self.api.CloseHandle(handle)
-        return running
+        return live
+
+    def _image(self, handle):
+        c, w = self.c, self.w
+        image = c.create_unicode_buffer(32768)
+        size = w.DWORD(len(image))
+        if not self.api.QueryFullProcessImageNameW(handle, 0, image, c.byref(size)):
+            return None
+        return os.path.normcase(image.value)
+
+    def is_console_host(self, image):
+        return image is not None and image == self.console_host
+
+    def descendants_left(self, grace=None):
+        """Whether a member outlives the command.
+
+        Windows can start the system console host (conhost.exe) inside the job for
+        the command's console. It exits on its own just after its last client, but
+        under CPU contention it can still be alive when this looks. Only that image
+        waits, and only for grace seconds. Any other live member, or one whose image
+        cannot be read and that does not end within TEARDOWN_WAIT_MS, is a
+        descendant at once.
+        """
+        limit = time.monotonic() + (CONSOLE_GRACE if grace is None else grace)
+        while True:
+            images = self.live_images()
+            if not images:
+                return False
+            if not all(self.is_console_host(image) for image in images) or time.monotonic() >= limit:
+                return True
+            time.sleep(.02)
 
     def terminate(self):
         self._check(self.api.TerminateJobObject(self.handle, 1))
@@ -193,7 +240,8 @@ def execute(argv, cwd, env, log, timeout, status_path):
         if job:
             # The helper waits for the actual command; all other live members
             # are abandoned descendants, even when its parent returned zero.
-            if job.running():
+            # Only the system console host gets a short teardown wait.
+            if job.descendants_left():
                 return None, 'command left running descendant processes'
             outcome = json.loads(Path(status_path).read_text(encoding='utf-8-sig'))
             if outcome.get('error'):
