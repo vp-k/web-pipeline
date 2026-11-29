@@ -87,7 +87,10 @@ def _parser() -> argparse.ArgumentParser:
     feature_commands.add_parser('add', help='append a feature').add_argument('title')
     feature_commands.add_parser('list', help='every feature and its status')
     feature_commands.add_parser('next', help='start the first waiting feature, or show the active one')
-    feature_commands.add_parser('done', help='finish the active feature after a passing check')
+    feature_review = feature_commands.add_parser(
+        'review', help='record the fresh-context review of the check that opens the commit gate')
+    feature_review.add_argument('--decision', required=True, help='JSON file: choice, rationale, alternatives, risks')
+    feature_commands.add_parser('done', help='finish the active feature after a passing, reviewed check')
     status = commands.add_parser('status', help='read-only summary: readiness, tasks, locks, queue and next step')
     status.add_argument('--task')
     locks = commands.add_parser('locks', help='list operation locks; --clear-stale removes those whose process is gone')
@@ -303,13 +306,22 @@ def _status(root: Path, task_id=None) -> dict:
     elif open_tasks: hint = 'Continue ' + ', '.join(f"{item['task_id']} ({item['status']})" for item in open_tasks[:5]) + '.'
     elif result['workflow'] == 'lean' and result.get('features', {}).get('active'):
         active = result['features']['active']
-        hint = (f"Continue {active['id']} {active['title']!r}: finish it with its tests, run check, get one review, "
-                'then feature done and commit with the check table.')
+        gate = result.get('commit_gate') or {}
+        if gate.get('ready') and gate.get('reviewed'):
+            hint = f"{active['id']} is checked and reviewed: run feature done, then commit with the check table."
+        elif gate.get('ready'):
+            hint = (f"{active['id']} passed {gate.get('run_id')}: have the pipeline-reviewer read it now and record "
+                    'the result with feature review --decision <file>. Then feature done and commit with the check table.')
+        else:
+            hint = (f"Continue {active['id']} {active['title']!r}: finish it with its tests and run check. "
+                    'Then have the pipeline-reviewer read it, record it with feature review --decision <file>, '
+                    'run feature done and commit with the check table.')
     elif result['workflow'] == 'lean' and result.get('features', {}).get('next'):
         upcoming = result['features']['next']
         hint = f"Next feature {upcoming['id']} {upcoming['title']!r}: run feature next."
     elif result['workflow'] == 'lean':
-        hint = ('Lean workflow: build one feature with its tests, run check before each commit and get one review. '
+        hint = ('Lean workflow: build one feature with its tests, run check before each commit, '
+                'and record one fresh-context review of that check with feature review --decision <file>. '
                 'For a whole project, list the features in build order with feature add. '
                 'Use a tracked task (new ...) only for payment, deployment, release or production work.')
         if result['missing_checks']:
@@ -360,6 +372,8 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
         if args.feature_command == 'add': return features.add(root, args.title)
         if args.feature_command == 'list': return features.listing(root)
         if args.feature_command == 'next': return features.start(root)
+        if args.feature_command == 'review':
+            return features.review(root, json.loads(Path(args.decision).read_text(encoding='utf-8-sig')))
         return features.done(root)
     if args.command == 'status': return _status(root, args.task)
     if args.command == 'locks':
@@ -424,10 +438,26 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     raise PipelineError("unknown command")
 
 
+# Commands an agent types that can leave finished work owing a step. The loop calls the engine
+# directly and speaks for its own work through the loop marker, so its commands are not here.
+_TASK_COMMANDS = {'prepare', 'run', 'transition', 'review', 'revise', 'archive', 'approve'}
+_LEAN_COMMANDS = {'check', 'feature'}
+
+
+def _track(args: argparse.Namespace) -> None:
+    from . import worktrack
+    root = Path(args.root).resolve()
+    if args.command in _TASK_COMMANDS and getattr(args, 'task', None):
+        worktrack.task(root, args.task)
+    elif args.command in _LEAN_COMMANDS:
+        worktrack.lean(root)
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args=_parser().parse_args(argv)
         result=dispatch(args)
+        _track(args)
         print(json.dumps(result,indent=2,sort_keys=True,ensure_ascii=False))
         if args.command == 'clarification-report':
             return 0 if result['result'] == 'CLEAR' else 1

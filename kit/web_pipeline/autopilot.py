@@ -1243,5 +1243,7 @@ def stop(root, reason):
     root = Path(root).resolve()
     safe_path(root, '.pipeline-locks').mkdir(exist_ok=True)
     atomic_json(safe_path(root, STOP_FILE), {'reason': reason, 'at': utc_now()})
+    from . import worktrack
+    worktrack.pause(root)  # a pause also covers a single task or a lean feature this session owes
     return _write_marker(root, {'status': 'STOPPED', 'resume': False, 'reason': reason,
                                 'instruction': f'Paused by the user: {reason}. loop next resumes.'})

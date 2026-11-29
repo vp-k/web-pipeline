@@ -15,8 +15,11 @@ python -m web_pipeline check --base-ref main  # 비교 기준 지정. 기본은 
 python -m web_pipeline feature add "회원 가입"   # 만들 순서대로 추가. F-001, F-002 ...
 python -m web_pipeline feature list             # 목록과 다음 할 일
 python -m web_pipeline feature next             # 첫 TODO 시작. 진행 중이면 그 기능을 다시 알려 줌
+python -m web_pipeline feature review --decision Docs/Work/review-F-001.json  # 게이트 check의 리뷰 기록
 python -m web_pipeline feature done             # 진행 중 기능 완료. LEAN.md의 조건을 만족해야 한다
 ```
+
+`feature review`는 `commit_gate`가 `ready`일 때 그 check의 리뷰를 기록한다. 결정 파일은 `Docs/Work/` 아래에 둔다. 다른 곳에 두면 트리가 바뀌어 check를 다시 돌려야 한다. 엔진 2.19부터 `feature done`은 이 기록을 요구한다.
 
 check는 준비된 프로젝트에서만 돈다. `Docs/Work`에 task를 만들지 않고 승인을 기록하지 않는다. `feature`는 추적 프로젝트에서 거부된다.
 

@@ -1,8 +1,12 @@
-"""Lean feature backlog: a project's features in build order, each finished by a passing check.
+"""Lean feature backlog: a project's features in build order, each finished by a passing, reviewed check.
 
 The backlog lives under Docs/Work, which no check, classification or tree digest
 reads, so updating it never widens a check or changes evidence. It records order
 and progress; it grants no approval and replaces no review.
+
+feature review records the fresh-context review of the gate check next to that check's
+summary, in the report folder, which no tree digest reads. feature done needs that record
+for the same check, so finishing a feature cannot skip the review the hints ask for.
 """
 from __future__ import annotations
 
@@ -12,10 +16,12 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from .common import PipelineError, atomic_json, load_config, lock, safe_path, utc_now, validate_schema
+from .common import PipelineError, atomic_json, hash_file, load_config, lock, safe_path, utc_now, validate_schema
 
 BACKLOG = 'Docs/Work/FEATURES.json'
 GATE_PROFILES = ('Task', 'Full')
+REVIEW_FILE = 'review.json'
+AUTHORITY = 'fresh-context review record; not human approval'
 
 
 def _config(root: Path) -> dict[str, Any]:
@@ -73,6 +79,11 @@ def _start_commit(root: Path, feature: dict[str, Any] | None) -> str | None:
     return commit if known and known.returncode == 0 else None
 
 
+def active(root: Path) -> dict[str, Any] | None:
+    """The active feature, or None without a backlog or an active feature."""
+    return _first(_load(root)['features'], 'ACTIVE') if safe_path(root, BACKLOG).is_file() else None
+
+
 def active_base(root: Path) -> str | None:
     """The commit the active feature started from, when it still exists. Check diffs against it by default,
     so commits inside a feature cannot hide earlier changes from the check or the review."""
@@ -94,8 +105,9 @@ def _covers(root: Path, base: str | None, start: str) -> bool:
 
 
 def _work_hint(feature: dict[str, Any]) -> str:
-    return (f"Build {feature['id']} {feature['title']!r} with its tests. Run check before the commit, "
-            'get one review, then feature done and commit with the check table.')
+    return (f"Build {feature['id']} {feature['title']!r} with its tests. Run check before the commit. "
+            'Have the pipeline-reviewer read that check in the same turn and record it with feature review '
+            '--decision <file>. Then feature done and commit with the check table.')
 
 
 def summary(root: Path) -> dict[str, Any] | None:
@@ -205,17 +217,75 @@ def _gate(root: Path, config: dict[str, Any],
     return run, None
 
 
+def _review_path(root: Path, config: dict[str, Any], run_id: str) -> Path:
+    return safe_path(root, f"{config['project']['report_root']}/{run_id}/{REVIEW_FILE}")
+
+
+def _summary_digest(root: Path, config: dict[str, Any], run_id: str) -> str:
+    return hash_file(safe_path(root, f"{config['project']['report_root']}/{run_id}/summary.json", True))
+
+
+def reviewed(root: Path, config: dict[str, Any], run: dict[str, Any]) -> str | None:
+    """The review record of this check, relative to root, when one exists and still matches its summary."""
+    from .local_review import validate_decision
+    try:
+        path = _review_path(root, config, run['run_id'])
+        if not path.is_file():
+            return None
+        record = json.loads(path.read_text(encoding='utf-8-sig'))
+        if (not isinstance(record, dict) or record.get('run_id') != run['run_id']
+                or record.get('run_digest') != _summary_digest(root, config, run['run_id'])):
+            return None
+        validate_decision(root, record.get('decision'))
+    except (PipelineError, OSError, ValueError, KeyError, TypeError):
+        return None  # an unreadable or edited record proves nothing
+    return path.relative_to(root).as_posix()
+
+
 def commit_gate(root: Path, config: dict[str, Any]) -> dict[str, Any]:
-    """For status and the review: what feature done would decide now, also in a project without a backlog."""
-    feature = _first(_load(root)['features'], 'ACTIVE') if safe_path(root, BACKLOG).is_file() else None
+    """For status and the review: what feature done would decide now, also in a project without a backlog.
+    ready says the check allows finishing; reviewed says the review of that check is recorded."""
+    feature = active(root)
     run, reason = _gate(root, config, feature)
     base = (run.get('base_commit') or run.get('base_ref')) if run else None
     return {'ready': reason is None, 'run_id': run['run_id'] if run else None,
-            'profile': run.get('profile') if run else None, 'base': base, 'reason': reason}
+            'profile': run.get('profile') if run else None, 'base': base, 'reason': reason,
+            'reviewed': bool(run and reason is None and reviewed(root, config, run))}
+
+
+def review(root: Path, decision: Any) -> dict[str, Any]:
+    """Record the fresh-context review of the check that opens the commit gate now."""
+    from .local_review import validate_decision
+    config = _config(root)
+    validate_decision(root, decision)
+    with lock(root, 'features'):
+        feature = active(root)
+        run, reason = _gate(root, config, feature)
+        if reason or run is None:
+            raise PipelineError('feature review needs the check that finishes the work: '
+                                + (reason or 'run check'))
+        path = _review_path(root, config, run['run_id'])
+        if path.exists():
+            previous = json.loads(path.read_text(encoding='utf-8-sig'))
+            if previous.get('decision') != decision:
+                raise PipelineError(f"{run['run_id']} already has a review with another decision; "
+                                    'do not overwrite review history: run check again for a new review')
+            if not reviewed(root, config, run):
+                raise PipelineError(f"the review record of {run['run_id']} no longer matches its check: "
+                                    'run check again')
+        else:
+            atomic_json(path, {'schema_version': '1.0', 'kind': 'lean_review', 'run_id': run['run_id'],
+                               'run_digest': _summary_digest(root, config, run['run_id']),
+                               'feature_id': feature['id'] if feature else None,
+                               'decision': decision, 'recorded_utc': utc_now()})
+    hint = ('Run feature done, then commit with the check table.' if feature
+            else 'Commit with the check table and the review decision.')
+    return {'status': 'RECORDED', 'run_id': run['run_id'], 'path': path.relative_to(root).as_posix(),
+            'feature': feature['id'] if feature else None, 'authority': AUTHORITY, 'next': hint}
 
 
 def done(root: Path) -> dict[str, Any]:
-    """Finish the active feature when its gate check passes, is current and needs no tracked task."""
+    """Finish the active feature when its gate check passes, is current, needs no tracked task and was reviewed."""
     config = _config(root)
     with lock(root, 'features'):
         data = _load(root)
@@ -225,7 +295,12 @@ def done(root: Path) -> dict[str, Any]:
         run, reason = _gate(root, config, feature)
         if reason or run is None:
             raise PipelineError(reason or 'feature done needs a passing check: run check')
-        feature.update(status='DONE', done_utc=utc_now(), check_run=run['run_id'], check_profile=run['profile'])
+        record = reviewed(root, config, run)
+        if record is None:
+            raise PipelineError(f"{run['run_id']} has no recorded review: have the pipeline-reviewer read it, "
+                                'record the result with feature review --decision <file>, then feature done')
+        feature.update(status='DONE', done_utc=utc_now(), check_run=run['run_id'], check_profile=run['profile'],
+                       review=record)
         _save(root, data)
     upcoming = _first(data['features'], 'TODO')
     hint = (f"{feature['id']} is done: commit it with the check table and any decision, including {BACKLOG}. "

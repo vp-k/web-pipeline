@@ -302,9 +302,12 @@ def check(root: Path, profile: str | None = None, base_ref: str | None = None) -
         hint = 'Fast checks pass: run check before the commit. A Fast pass cannot finish a feature.'
     elif open_items:
         hint = ('Checks pass. Confirm the user decided ' + ', '.join(open_items)
-                + '; ask once if not, then commit with the table and the decision.')
+                + '; ask once with AskUserQuestion if not. Then have the pipeline-reviewer read this check, '
+                'record it with feature review --decision <file>, and commit with the table and the decision.')
     else:
-        hint = 'Checks pass: get one fresh-context review, then commit with the table.'
+        hint = ('Checks pass: have the pipeline-reviewer read this check in the same turn and record it with '
+                'feature review --decision <file>. Then feature done if a feature is active, '
+                'and commit with the table. Do not end the turn with the review still to do.')
     if not failed and scope and scope['level'] != 'project':
         hint += (' This check covered ' + ', '.join(scope['components'])
                  + ' and their consumers; run check --profile Full before a release or merge.')

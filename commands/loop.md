@@ -38,8 +38,10 @@ python -m web_pipeline loop complete --token <token> --outcome <outcome> --decis
 
 - 응답의 `resume`이 true인 동안은 턴을 끝내지 않는다. 에이전트 몫의 일이 남았다는 뜻이다.
 - `WAITING`의 대기마다 `owner`가 붙는다. `agent`면 그 `instruction`대로 원인을 고치고 `loop next`를 부른다. `user`와 `dependency` 대기는 최종 보고로 모은다.
-- `resume`이 false면 `handoff` 항목을 한 메시지로 사용자에게 보고하고 끝낸다. 사용자가 답하면 `loop next`가 이어 간다.
+- `resume`이 false면 `handoff` 항목을 한 메시지로 모은다. 사용자가 정할 결정은 `AskUserQuestion` 도구로 묻는다. 물을 결정이 없는 대기만 보고하고 끝낸다. 사용자가 답하면 `loop next`가 이어 간다.
 - 플러그인 Stop 훅이 같은 판단을 한다. 에이전트 몫이 남았는데 턴을 끝내려 하면 막고 다음 지시를 돌려준다. 같은 상태로 세 번 막아도 변화가 없으면 놓아준다.
+- 서브에이전트나 엔진 실행이 백그라운드에서 돌 때만 훅이 종료를 허용한다. 완료 알림이 에이전트를 깨우기 때문이다. 개발 서버 같은 다른 백그라운드 셸은 종료 사유가 아니다.
+- 루프 밖의 단일 task와 lean 기능도 같다. 완료 run 뒤 검증 전이, 리뷰, DONE이나 `feature done`이 남았으면 훅이 막는다. 엔진 2.19부터다.
 - 컴팩션이나 `claude --resume` 뒤에는 SessionStart 훅이 루프를 이어 가라고 알린다.
 - 기계 액션 도중 죽은 리스는 다음 `loop next`가 정산하고 액션을 다시 제안한다. 같은 세션의 에이전트 리스는 그대로 다시 내준다.
 - 에이전트 몫의 실패가 진척 없이 세 번 이어지면 사용자 몫이 된다. 그때는 `loop retry`가 거부된다. 사용자의 답을 받은 뒤 `loop renew --task <id> --reason "<사용자의 말>"`로 푼다.

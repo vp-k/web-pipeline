@@ -6,6 +6,9 @@ from tests import test_lean
 from web_pipeline import cli
 from web_pipeline.common import PipelineError
 
+REVIEW = {'choice': 'Keep the feature as built', 'rationale': 'Read the diff and the passing gate check',
+          'alternatives': ['A wider change deferred because it is outside the feature'], 'risks': []}
+
 
 class FeatureTests(unittest.TestCase):
     setUp = test_lean.LeanTests.setUp
@@ -16,6 +19,13 @@ class FeatureTests(unittest.TestCase):
 
     def feature(self, root, *args):
         return cli.dispatch(cli._parser().parse_args(['--root', str(root), 'feature', *args]))
+
+    def finish(self, root):
+        """feature done after recording the review of the gate check, the order the hints give."""
+        decision = self.work / 'review-decision.json'  # outside the project tree, like a reviewer's reply
+        decision.write_text(json.dumps(REVIEW), encoding='utf-8')
+        self.feature(root, 'review', '--decision', str(decision))
+        return self.feature(root, 'done')
 
     def project(self):
         root, config = self.adopted()
@@ -59,7 +69,7 @@ class FeatureTests(unittest.TestCase):
         config['verification']['commands'][-1]['argv'][-1] = 'ok.py'; self.save(root, config)
         passed = self.run_check(root)
         self.assertEqual('PASS', passed['status'])
-        done = self.feature(root, 'done')
+        done = self.finish(root)
         self.assertEqual(('DONE', passed['run_id']), (done['feature']['status'], done['feature']['check_run']))
         self.assertIn('commit', done['next'])
         self.assertIn('F-002', done['next'])
@@ -89,7 +99,7 @@ class FeatureTests(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, 'changed after'):
             self.feature(root, 'done')  # the configuration is part of what the check proved
         self.run_check(root)
-        self.assertEqual('DONE', self.feature(root, 'done')['status'])
+        self.assertEqual('DONE', self.finish(root)['status'])
 
     def test_a_feature_checks_everything_since_it_started(self):
         root, _ = self.project()
@@ -114,7 +124,7 @@ class FeatureTests(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, 'without --base-ref'):
             self.feature(root, 'done')
         self.assertEqual('PASS', self.run_check(root)['status'])
-        self.assertEqual('DONE', self.feature(root, 'done')['status'])
+        self.assertEqual('DONE', self.finish(root)['status'])
 
     def test_a_project_setting_change_after_the_check_needs_a_new_check(self):
         root, config = self.project()
@@ -124,7 +134,7 @@ class FeatureTests(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, 'changed after'):
             self.feature(root, 'done')
         self.assertEqual('PASS', self.run_check(root)['status'])
-        self.assertEqual('DONE', self.feature(root, 'done')['status'])
+        self.assertEqual('DONE', self.finish(root)['status'])
 
     def test_status_shows_the_gate_that_feature_done_applies(self):
         # The review reads this gate, so it cannot refuse what feature done accepts or accept what it refuses.
@@ -150,7 +160,7 @@ class FeatureTests(unittest.TestCase):
             self.feature(root, 'done')
         self.assertEqual(gate['reason'], str(refused.exception))
         (root / 'signup.py').write_bytes(b'value = 1\n')
-        self.assertEqual(full['run_id'], self.feature(root, 'done')['feature']['check_run'])
+        self.assertEqual(full['run_id'], self.finish(root)['feature']['check_run'])
 
     def test_a_backlog_or_git_it_cannot_read_is_a_clear_error(self):
         from unittest.mock import patch
