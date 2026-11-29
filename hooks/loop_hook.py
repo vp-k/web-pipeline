@@ -18,6 +18,11 @@ same unchanged state is pushed at most three times. An armed loop decides first,
 newer user wait of the loop lets older work entries rest. SessionStart: tell the same
 session to continue after a compaction or resume; other sessions only get a status hint.
 
+SessionStart also gives every adopted project, one with `pipeline.config.yaml` and
+`web_pipeline/__init__.py`, the plugin's writing rules (`rules/writing-rules.md`), loop or
+not. They follow any resume text. The rules are read from the plugin folder only, never
+from the project, and WEB_PIPELINE_NO_WRITING_RULES=1 turns them off. Stop never adds them.
+
 The records sit in the project tree, so a cloned repository can ship them. Their free
 text reaches the model only when the session id matches this session, which a repository
 author cannot know in advance. Work entries carry no free text at all: the hook builds
@@ -43,6 +48,8 @@ from pathlib import Path
 MARKER = '.pipeline-locks/loop-state.json'
 COUNTER = '.pipeline-locks/loop-hook.json'
 WORK = '.pipeline-locks/work'
+RULES = Path(__file__).resolve().parents[1] / 'rules' / 'writing-rules.md'
+RULES_LIMIT = 8000  # characters; a larger file is damaged, not a rule set to put in every session
 BLOCK_LIMIT = 3
 MAX_ENTRIES = 64
 ENGINE = 'python -m web_pipeline'
@@ -55,8 +62,12 @@ STATE_BLOCK = re.compile(r'<!-- PIPELINE_STATE_BEGIN -->\s*(?:```|~~~)json\s*(.*
                          r'<!-- PIPELINE_STATE_END -->', re.S)
 
 
+def _flag(env, name):
+    return str(env.get(name) or '').strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
 def _opted_out(env):
-    return str(env.get('WEB_PIPELINE_NO_AUTORESUME') or '').strip().lower() in {'1', 'true', 'yes', 'on'}
+    return _flag(env, 'WEB_PIPELINE_NO_AUTORESUME')
 
 
 def _count(value):
@@ -217,19 +228,37 @@ def _session_start(marker, payload, env, counter, work):
     return {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}, counter
 
 
-def decide(event, marker, payload, env, counter, work=()):
+def decide(event, marker, payload, env, counter, work=(), rules=''):
     """Pure decision: returns (hook output or None, the new block counter)."""
     if not isinstance(payload, dict):
         return None, counter
     marker = marker if isinstance(marker, dict) else None
     work = list(work or ())
-    if marker is None and not work:
+    rules = rules if event == 'SessionStart' and isinstance(rules, str) else ''
+    if marker is None and not work and not rules:
         return None, counter
     if event == 'Stop':
         return _stop(marker, payload, env, counter, work)
     if event == 'SessionStart':
-        return _session_start(marker, payload, env, counter, work)
+        output, counter = _session_start(marker, payload, env, counter, work)
+        if rules:
+            text = f"{output['hookSpecificOutput']['additionalContext']}\n\n{rules}" if output else rules
+            output = {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}
+        return output, counter
     return None, counter
+
+
+def _writing_rules(root, env):
+    """The plugin's writing rules for an adopted project, or '' (fail open)."""
+    if _flag(env, 'WEB_PIPELINE_NO_WRITING_RULES'):
+        return ''
+    try:
+        if not ((root / 'pipeline.config.yaml').is_file() and (root / 'web_pipeline' / '__init__.py').is_file()):
+            return ''
+        text = RULES.read_text(encoding='utf-8-sig').strip()
+    except (OSError, UnicodeError):
+        return ''
+    return text if len(text) <= RULES_LIMIT else ''
 
 
 def _read(path):
@@ -310,10 +339,11 @@ def main(argv=None):
         root = Path(os.environ.get('CLAUDE_PROJECT_DIR') or payload.get('cwd') or os.getcwd())
         marker = _read(root / MARKER)
         work = _work(root)
-        if marker is None and not work:
+        rules = _writing_rules(root, os.environ) if event == 'SessionStart' else ''
+        if marker is None and not work and not rules:
             return 0
         counter = _read(root / COUNTER) or {}
-        output, updated = decide(event, marker, payload, os.environ, counter, work)
+        output, updated = decide(event, marker, payload, os.environ, counter, work, rules)
         if updated != counter:
             _save(root, updated)
         if output:

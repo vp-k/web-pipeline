@@ -30,9 +30,10 @@ Claude Code 플러그인 **`web-pipeline`**: 웹 프로젝트에서 기능을 �
 | `/web-pipeline:check <기능>` | lean 모드 기능 개발. 테스트와 구현, 커밋 전 `check`, 리뷰 1회, 결과표를 넣은 커밋. 프로젝트 전체는 기능 목록(`feature add/next/done`)으로 순서대로 진행 |
 | `/web-pipeline:task <TaskId>` | 작업 1건을 생성·준비·구현·검증·리뷰·완료까지 |
 | `/web-pipeline:loop [plan]` | 큐로 여러 작업을 정지 조건까지 계속. 횟수·시간 한도는 묻지 않고 진척이나 진단으로 스스로 갱신 |
-| `/web-pipeline:upgrade [path] [--apply]` | 도입된 프로젝트의 엔진 업그레이드(백업·복원 포함) |
+| `/web-pipeline:upgrade [path] [--apply] [--allow-edition-change]` | 도입된 프로젝트의 엔진 업그레이드(백업·복원 포함). Codex판 엔진은 동의 플래그가 있어야 바꾼다 |
 | 스킬 `web-pipeline` | 위 작업의 규칙·레퍼런스(`skills/web-pipeline/`). 요청에 따라 자동 로드 |
 | 에이전트 `pipeline-reviewer` | tracked T1/T2 로컬 리뷰와 lean 기능별 커밋 전 리뷰에 사용. 기능 부재 시 별도의 실제 자체 리뷰를 기록 |
+| 훅 `SessionStart`, `Stop` | 에이전트 몫이 남은 루프와 작업을 이어 가게 한다. 도입된 프로젝트에는 세션을 시작할 때 글쓰기 규칙(`rules/writing-rules.md`)을 넣는다. 규칙만 끄려면 `WEB_PIPELINE_NO_WRITING_RULES=1` |
 | 에이전트 `pipeline-diagnostician` | 큐가 횟수·시간 한도에 닿았을 때 원인을 독립적으로 진단. 루프는 자기 가설과 맞춰 고치고 다시 확인한 뒤 스스로 갱신한다. 승인자가 아니다 |
 
 ## 저장소 구조
@@ -40,6 +41,7 @@ Claude Code 플러그인 **`web-pipeline`**: 웹 프로젝트에서 기능을 �
 ```text
 .claude-plugin/plugin.json   플러그인 매니페스트 (버전은 kit/web_pipeline/__init__.py에서 동기화)
 commands/  agents/  skills/  Claude Code 구성 요소
+hooks/  rules/               세션 훅과 훅이 넣는 글쓰기 규칙
 kit/                         프로젝트로 복사되는 엔진·스키마·스크립트·문서 (유일한 원본)
 kit-manifest.json            kit 파일 해시. doctor가 무결성 검사에 사용
 scripts/pipeline.py          플러그인 부트스트랩 (doctor | adopt | inspect | upgrade | restore)
@@ -62,4 +64,6 @@ python scripts/pipeline.py doctor
 
 ## Codex판에서 온 프로젝트
 
-이전 `codex-web-pipeline`으로 도입한 프로젝트는 `/web-pipeline:upgrade`로 엔진만 올라간다. `PIPELINE.md`를 `kit/PIPELINE.md`에서 복사하고 `CLAUDE.md`에 `@PIPELINE.md` 한 줄을 추가하면 Claude Code가 같은 규칙을 읽는다. 기존 `AGENTS.md`는 그대로 둬도 된다.
+이전 `codex-web-pipeline`으로 도입한 프로젝트도 `/web-pipeline:upgrade`로 엔진을 올린다. 아래처럼 Codex판으로 잡히면 사용자 동의를 받고 `--allow-edition-change`를 붙인다. `PIPELINE.md`를 `kit/PIPELINE.md`에서 복사하고 `CLAUDE.md`에 `@PIPELINE.md` 한 줄을 추가하면 Claude Code가 같은 규칙을 읽는다. 기존 `AGENTS.md`는 그대로 둬도 된다.
+
+Codex판은 이 플러그인이 갈라져 나온 뒤에도 따로 릴리스된다. 업그레이드 도구는 엔진 파일에 Codex 세션 변수(`CODEX_THREAD_ID`, `CODEX_SESSION_ID`)나 기본값 `'codex'`가 있는지 보고 Codex판을 알아본다. 갈라지기 전 판인 2.10 이하도 여기에 걸린다. 미리보기는 `edition` 필드로 알리고, `--apply`는 `--allow-edition-change` 없이는 거부한다. 판을 바꾸면 Codex판에만 있던 동작이 사라지므로 사용자가 정한다.

@@ -11,7 +11,9 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +21,14 @@ import sys
 PLUGIN = Path(__file__).resolve().parents[1]
 BUNDLE = PLUGIN / 'kit'
 MANIFEST = PLUGIN / 'kit-manifest.json'
+# The Codex edition kept its own releases after this plugin split from it. Newer ones read the Codex
+# session variables; every release seen (2.5 to 2.18) defaults the worker or implementer to 'codex'.
+# This edition has neither: tests/test_distribution.py keeps the word out of kit/.
+CODEX_ENGINE = re.compile(r"CODEX_(?:THREAD|SESSION)_ID"
+                          r"|\b(?:default|worker|implementer)\s*(?::\s*str\s*)?=\s*['\"]codex['\"]")
+EDITION_WARNING = ('The target runs the Codex edition of the engine. An upgrade replaces it with the Claude Code '
+                   'edition, and behaviour only the Codex edition has goes away. Ask the user first; only with '
+                   'their consent rerun with --apply --allow-edition-change.')
 
 
 def text_digest(path: Path) -> str:
@@ -55,6 +65,42 @@ def execute(engine: Path, arguments: list[str]) -> int:
     return subprocess.run([sys.executable, '-B', '-m', 'web_pipeline', *arguments], cwd=engine).returncode
 
 
+def other_edition(target: Path) -> str | None:
+    """'codex' when the target's engine is the Codex edition, else None. Reads only; links are skipped."""
+    engine = target / 'web_pipeline'
+    try:
+        if engine.is_symlink() or not engine.is_dir():
+            return None
+        for path in sorted(engine.glob('*.py')):
+            if path.is_symlink() or not path.is_file():
+                continue
+            if CODEX_ENGINE.search(path.read_text(encoding='utf-8', errors='replace')):
+                return 'codex'
+    except OSError:
+        return None
+    return None
+
+
+def preview_other_edition(engine: Path, arguments: list[str], edition: str) -> int:
+    """Runs the engine's upgrade preview and names the other edition in its report."""
+    environment = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
+    completed = subprocess.run([sys.executable, '-B', '-m', 'web_pipeline', *arguments], cwd=engine, env=environment,
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+    notice = {'target': edition, 'plugin': 'claude-code', 'warning': EDITION_WARNING}
+    try:
+        report = json.loads(completed.stdout) if completed.returncode == 0 else None
+    except ValueError:
+        report = None
+    sys.stderr.write(completed.stderr)
+    if not isinstance(report, dict):
+        sys.stdout.write(completed.stdout)
+        print(json.dumps({'edition': notice}, ensure_ascii=False), file=sys.stderr)
+        return completed.returncode
+    report['edition'] = notice
+    print(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     modes = parser.add_subparsers(dest='mode', required=True)
@@ -71,6 +117,8 @@ def main(argv=None) -> int:
     upgrade.add_argument('--target', required=True)
     upgrade.add_argument('--baseline')
     upgrade.add_argument('--apply', action='store_true')
+    upgrade.add_argument('--allow-edition-change', action='store_true',
+                         help='replace a Codex edition engine; only after the user agreed')
     restore = modes.add_parser('restore', help='restore an engine upgrade transaction')
     restore.add_argument('--target', required=True)
     restore.add_argument('--transaction', required=True)
@@ -105,6 +153,11 @@ def main(argv=None) -> int:
         if args.mode == 'upgrade':
             if args.baseline: forwarded += ['--baseline', str(Path(args.baseline).absolute())]
             if args.apply: forwarded.append('--apply')
+            edition = other_edition(target)
+            if edition and args.apply and not args.allow_edition_change:
+                raise ValueError('Not applied: ' + EDITION_WARNING)
+            if edition and not args.apply:
+                return preview_other_edition(BUNDLE, forwarded, edition)
         if args.mode == 'restore': forwarded += ['--transaction', args.transaction]
         return execute(BUNDLE, forwarded)
     except (OSError, ValueError, KeyError) as exc:

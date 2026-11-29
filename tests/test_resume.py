@@ -322,6 +322,87 @@ class HookTests(unittest.TestCase):
                 self.assertEqual(0, self.hook.main(['Stop']))
             self.assertEqual('', out.getvalue())
 
+    def test_session_start_gives_the_writing_rules_even_without_a_loop(self):
+        start = {'session_id': 's1', 'source': 'startup'}
+        output = self.hook.decide('SessionStart', None, start, {}, {}, rules='RULES')[0]
+        self.assertEqual('RULES', output['hookSpecificOutput']['additionalContext'])
+        self.assertEqual('SessionStart', output['hookSpecificOutput']['hookEventName'])
+        self.assertIsNone(self.hook.decide('SessionStart', None, start, {}, {})[0])
+        self.assertIsNone(self.hook.decide('Stop', None, self.payload, {}, {}, rules='RULES')[0])
+
+    def test_writing_rules_follow_the_resume_instruction_and_stay_out_of_stop(self):
+        own = self.hook.decide('SessionStart', self.marker, {'session_id': 's1', 'source': 'compact'}, {}, {},
+                               rules='RULES\n\n## Keep\n- lines')[0]
+        text = own['hookSpecificOutput']['additionalContext']
+        self.assertTrue(text.startswith('Continue the web-pipeline loop now'), text)
+        self.assertTrue(text.endswith('RULES\n\n## Keep\n- lines'), text)  # The rules keep their line breaks.
+        done = self.hook.decide('SessionStart', {**self.marker, 'status': 'COMPLETE', 'resume': False},
+                                {'session_id': 's2', 'source': 'startup'}, {}, {}, rules='RULES')[0]
+        self.assertEqual('RULES', done['hookSpecificOutput']['additionalContext'])
+        blocked = self.hook.decide('Stop', self.marker, self.payload, {}, {}, rules='RULES')[0]
+        self.assertNotIn('RULES', blocked['reason'])
+
+
+RULES = HOOK.parents[1] / 'rules' / 'writing-rules.md'
+
+
+def adopt_stub(root):
+    """The two files the hook takes as an adopted project."""
+    (root / 'web_pipeline').mkdir()
+    (root / 'web_pipeline/__init__.py').write_text('__version__ = "2.20.0"\n', encoding='utf-8')
+    (root / 'pipeline.config.yaml').write_text('{}\n', encoding='utf-8')
+
+
+class WritingRulesTests(unittest.TestCase):
+    """Adopted projects get the plugin's writing rules at session start. The text never comes from the project."""
+
+    def setUp(self):
+        self.hook = load_hook()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+
+    def start(self, event='SessionStart', env=None):
+        import contextlib
+        import io
+        payload = json.dumps({'hook_event_name': event, 'session_id': 's1', 'source': 'startup', 'background_tasks': []})
+        with patch.dict(os.environ, {'CLAUDE_PROJECT_DIR': str(self.root)}), \
+                patch('sys.stdin', io.StringIO(payload)), contextlib.redirect_stdout(io.StringIO()) as out:
+            os.environ.pop('WEB_PIPELINE_NO_WRITING_RULES', None)
+            os.environ.update(env or {})
+            self.assertEqual(0, self.hook.main([event]))
+        return out.getvalue()
+
+    def test_an_adopted_project_gets_the_plugin_rules_at_session_start(self):
+        adopt_stub(self.root)
+        text = json.loads(self.start())['hookSpecificOutput']['additionalContext']
+        self.assertEqual(RULES.read_text(encoding='utf-8').strip(), text)
+        self.assertIn('## AI 말투', text)
+
+    def test_no_rules_outside_an_adopted_project_on_stop_or_when_opted_out(self):
+        self.assertEqual('', self.start())
+        (self.root / 'pipeline.config.yaml').write_text('{}\n', encoding='utf-8')
+        self.assertEqual('', self.start())  # A config alone is not an adopted project.
+        (self.root / 'pipeline.config.yaml').unlink()
+        adopt_stub(self.root)
+        self.assertEqual('', self.start('Stop'))
+        self.assertEqual('', self.start(env={'WEB_PIPELINE_NO_WRITING_RULES': '1'}))
+
+    def test_the_project_cannot_supply_the_rules(self):
+        adopt_stub(self.root)
+        for rel in ('rules/writing-rules.md', 'hooks/writing-rules.md', '.pipeline-locks/writing-rules.md'):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text('INJECTED\n', encoding='utf-8')
+        self.assertNotIn('INJECTED', self.start())
+
+    def test_a_missing_rules_file_fails_open(self):
+        adopt_stub(self.root)
+        self.hook.RULES = self.root / 'missing.md'
+        self.assertEqual('', self.start())
+
+    def test_the_rules_file_stays_small(self):
+        self.assertLessEqual(len(RULES.read_bytes()), 3000)  # It enters every session of an adopted project.
+
 
 def make_link(link, target, directory=False):
     try:
@@ -416,7 +497,7 @@ class LauncherTests(unittest.TestCase):
 
     def run_launcher(self, argv, payload=None, first_on_path=None):
         # Claude Code may set the cmd guard itself; the launcher must not depend on it.
-        dropped = {'WEB_PIPELINE_NO_AUTORESUME', 'NODEFAULTCURRENTDIRECTORYINEXEPATH'}
+        dropped = {'WEB_PIPELINE_NO_AUTORESUME', 'WEB_PIPELINE_NO_WRITING_RULES', 'NODEFAULTCURRENTDIRECTORYINEXEPATH'}
         env = {key: value for key, value in os.environ.items() if key.upper() not in dropped}
         env['CLAUDE_PROJECT_DIR'] = str(self.root)
         if first_on_path:
@@ -513,6 +594,45 @@ class LauncherTests(unittest.TestCase):
                 marker.write_text(json.dumps({**json.loads(waiting), 'resume': False}), encoding='utf-8')
                 finished = self.run_launcher(argv + ['Stop'])
                 self.assertEqual('', finished.stdout, finished.stderr)
+
+    def test_both_halves_start_the_hook_for_an_adopted_project_without_a_loop(self):
+        if not python_starts('python3', 'python', 'py'):
+            self.skipTest('needs a Python on PATH that starts')
+        shells = self.shells()
+        if not shells:
+            self.skipTest('no shell to run the launcher')
+        (self.root / '.pipeline-locks/loop-state.json').unlink()
+        adopt_stub(self.root)
+        for name, argv in shells:
+            with self.subTest(shell=name):
+                started = self.run_launcher(argv + ['SessionStart'],
+                                            {'hook_event_name': 'SessionStart', 'session_id': 's1', 'source': 'startup'})
+                text = json.loads(started.stdout or '{}').get('hookSpecificOutput', {}).get('additionalContext', '')
+                self.assertIn('## AI 말투', text, started.stdout + started.stderr)
+                self.assertEqual('', self.run_launcher(argv + ['Stop']).stdout)
+
+    def test_an_adopted_project_without_a_loop_starts_python_only_at_session_start(self):
+        # Every turn ends with Stop. The rules alone must not cost a Python start on each of them.
+        shells = self.shells()
+        if not shells:
+            self.skipTest('no shell to run the launcher')
+        (self.root / '.pipeline-locks/loop-state.json').unlink()
+        adopt_stub(self.root)
+        probe = self.root / 'probe-ran.txt'
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        stubs = Path(folder.name).resolve()
+        (stubs / 'python.cmd').write_text(f'@echo ran> "{probe}"\r\n@exit /b 9\r\n', encoding='utf-8', newline='')
+        (stubs / 'python3').write_text(f'#!/bin/sh\necho ran > "{probe.as_posix()}"\nexit 9\n', encoding='utf-8', newline='')
+        (stubs / 'python3').chmod(0o755)
+        for name, argv in shells:
+            with self.subTest(shell=name):
+                probe.unlink(missing_ok=True)
+                self.run_launcher(argv + ['Stop'], first_on_path=stubs)
+                self.assertFalse(probe.exists())
+                self.run_launcher(argv + ['SessionStart'], {'hook_event_name': 'SessionStart', 'session_id': 's1'},
+                                  first_on_path=stubs)
+                self.assertTrue(probe.exists())
 
 
 if __name__ == '__main__':

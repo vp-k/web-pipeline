@@ -98,6 +98,7 @@ standard의 보호되지 않은 T1/T2에서 `reviewed`는 소스에 묶인 로�
 - 훅은 PATH에 있는 Python으로만 돈다. PATH에 Python이 없으면 훅은 아무것도 하지 않는다.
 - 사용자가 멈추라고 하면 `loop stop --reason "<사용자의 말>"`을 부른다. 큐와 task는 바뀌지 않고 다음 `loop next`가 재개한다.
 - 훅을 끄려면 환경 변수 `WEB_PIPELINE_NO_AUTORESUME=1`을 둔다.
+- 도입된 프로젝트에서는 SessionStart 훅이 플러그인의 글쓰기 규칙도 넣는다. 루프가 없어도 넣는다. 끄려면 `WEB_PIPELINE_NO_WRITING_RULES=1`을 둔다.
 
 에이전트 몫의 실패가 진척 없이 세 번 이어지면 그 task는 사용자 몫이 된다. 중단된 액션도 같이 센다. task가 다음 단계로 넘어가거나 사용자가 갱신하면 다시 센다.
 

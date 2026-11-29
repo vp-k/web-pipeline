@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.20.0 — 글쓰기 규칙과 Codex판 구분
+
+도입된 프로젝트의 세션에 글쓰기 규칙을 넣는다. 업그레이드 도구는 이제 Codex판 엔진을 알아본다. 프로젝트로 복사되는 엔진 코드는 그대로다. 프로젝트를 업그레이드하면 버전 번호만 바뀐다.
+
+플러그인 훅:
+
+- SessionStart 훅이 `rules/writing-rules.md`를 컨텍스트에 넣는다. 루프나 작업 기록이 없어도 넣는다.
+- 대상은 `pipeline.config.yaml`과 `web_pipeline/__init__.py`가 모두 있는 프로젝트다. Stop에서는 넣지 않는다.
+- 규칙은 플러그인 폴더에서만 읽는다. 프로젝트에 같은 이름의 파일이 있어도 쓰지 않는다.
+- 런처는 이 경우에만 SessionStart에서 Python을 띄운다. 루프가 없는 프로젝트의 Stop은 전처럼 Python 없이 끝난다.
+- 규칙만 끄려면 `WEB_PIPELINE_NO_WRITING_RULES=1`을 설정한다.
+
+글쓰기 규칙:
+
+- humanizer와 im-not-ai의 패턴 가운데 한국어 업무 글에 맞는 것만 골랐다. auto-complete-loop 보고 규칙과 같은 항목이다.
+- 연결어미 뒤 쉼표와 장식용 굵게를 쓰지 않는다. 셋 이상 묶은 가운뎃점, 막연한 동사, 끝인사, 자문자답도 쓰지 않는다.
+- 고쳐 쓸 때 숫자, 이름, 명령, 서법을 바꾸지 않는다. 돌리지 않은 검사를 통과로 쓰지 않는다.
+
+업그레이드:
+
+- `scripts/pipeline.py upgrade`가 대상 엔진이 Codex판인지 먼저 본다. 엔진 파일에 Codex 세션 변수나 기본값 `'codex'`가 있으면 Codex판이다.
+- 미리보기는 결과에 `edition` 필드를 더한다. `--apply`는 `--allow-edition-change` 없이는 아무것도 쓰지 않고 거부한다.
+- 갈라지기 전의 판도 Codex판으로 잡힌다. 이런 프로젝트도 사용자 동의를 받은 뒤 같은 플래그로 옮긴다.
+
 ## 2.19.1 — Windows 콘솔 호스트 오탐
 
 Windows에서 정상 종료한 검사가 실패로 기록되던 문제를 고쳤다. 실패 사유는 "command left running descendant processes"였다. 명령이 끝난 직후에 Job Object 안에 시스템 콘솔 호스트가 잠깐 남아 있었고, 엔진이 이것을 남은 자식 프로세스로 셌다. CPU 경합이 있을 때 더 자주 일어난다. 도입 프로젝트 세 곳이 이 검사를 각자 고쳐 쓰고 있었다.
