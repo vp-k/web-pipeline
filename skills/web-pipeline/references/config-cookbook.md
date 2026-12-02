@@ -137,7 +137,7 @@ B=Baseline, F=Fast, U=Full, R=Release(Release 실행은 Full 목록을 포함). 
 
 `test_report` 는 참고 reporter 를 저장소에 복사해 출력 경로를 `artifacts/e2e-tests.json` 으로 맞추고 `playwright.config` 의 `reporter` 에 등록했을 때만 넣는다. 그룹은 테스트 제목의 `[e2e]` 접두사. `outputDir` 을 `path.join(process.env.PIPELINE_EVIDENCE_DIR, 'artifacts/playwright')` 로 돌리면 소스 트리가 깨끗하다.
 
-### (c) Express/NestJS API + 실제 Postgres (testcontainers)
+### (c) Express/NestJS API + 실제 Postgres (원격 테스트 DB)
 
 ```json
 {
@@ -178,8 +178,10 @@ B=Baseline, F=Fast, U=Full, R=Release(Release 실행은 Full 목록을 포함). 
 ```
 
 - `--project <name>` 은 Vitest `projects` 의 이름. Jest 는 suite 별 설정 파일: `["npx","jest","--config","jest.integration.config.js"]`. NestJS 빌드는 `["npx","nest","build"]`.
-- `integration` 은 `@testcontainers/postgresql` 로 **실제 Postgres** 를 띄우고 **실제 마이그레이션**을 적용한 뒤 테스트한다. mock·SQLite·schema sync 대체 금지. Docker 가 없으면 FAIL 로 보고하고 목록에서 빼지 않는다.
-- `tools/*.mjs` 는 프로젝트가 작성해 리뷰하는 스크립트. `smoke.mjs`: 빌드 산출물을 비운영 설정으로 기동 → health/핵심 경로 호출 → 종료. `migrate-dry-run.mjs`: 일회용 컨테이너에 전체 마이그레이션 적용. `contract-compat.mjs`: `base_ref` 의 계약 파일과 현재 파일의 브레이킹 변경 비교.
+- `integration` 은 원격 테스트 Postgres 에서 돈다. 테스트 setup 이 gitignore 된 `.env.test.local` 의 `TEST_DATABASE_URL` 을 읽는다. URL 과 비밀번호는 로그와 증거에 남기지 않는다.
+- setup 은 실행마다 고정 접두사와 난수로 이름 지은 데이터베이스를 만들고 **실제 마이그레이션**을 적용한다. DDL 전에 이름을 접두사 정규식으로 확인하고, 끝나면 그 데이터베이스만 지운다.
+- 로컬 Docker 나 testcontainers 로 DB 를 띄우지 않는다. mock, SQLite, schema sync 로 대신하지 않는다. 접속 정보가 없으면 FAIL 로 보고하고 목록에서 빼지 않는다.
+- `tools/*.mjs` 는 프로젝트가 작성해 리뷰하는 스크립트. `smoke.mjs`: 빌드 산출물을 비운영 설정으로 기동 → health/핵심 경로 호출 → 종료. `migrate-dry-run.mjs`: 원격 테스트 DB 에 일회용 데이터베이스를 만들어 전체 마이그레이션을 적용하고 지운다. `contract-compat.mjs`: `base_ref` 의 계약 파일과 현재 파일의 브레이킹 변경 비교.
 - 위 패치는 소비자가 없어 `contract-consumer` 를, 도구가 없어 `rollback-validation`·`restore-validation`·`security`·`performance` 를 뺀 상태다. `.sql` 파일과 `migration` 단어가 든 경로는 T3 `database_schema` 로 승격되어 `rollback-validation` 을 요구하므로 마이그레이션을 다루기 전에 배선한다.
 
 ### (d) FastAPI/Django + pytest, ruff, mypy
@@ -269,7 +271,7 @@ if out:
     sys.exit(1)
 ```
 
-`integration` 은 `//go:build integration` 태그 + testcontainers-go 의 실제 DB. 기본 rule `*.go` → backend T1.
+`integration` 은 `//go:build integration` 태그 + `.env.test.local` 이 가리키는 원격 테스트 DB 의 실제 엔진. 데이터베이스 이름과 정리 규칙은 (c)와 같다. 기본 rule `*.go` → backend T1.
 
 ### (f) 정적 사이트 (Astro)
 

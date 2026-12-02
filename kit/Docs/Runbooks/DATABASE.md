@@ -26,11 +26,21 @@ a `NOT NULL` backfill is destructive if any live row cannot survive it.
 1. Classify the migration and record class, deployment order and mixed-version
    compatibility in the PLAN or EXEC_PLAN compatibility/migration section.
 2. Test against the real engine the project ships on, with the real migration files.
-   Use `testcontainers` (`@testcontainers/postgresql` for Postgres) and run the
-   production migration path into the container; never a schema-sync shortcut and
-   never SQLite or an in-memory substitute. NULL handling in UNIQUE, locking hints,
-   JSON support and timestamp defaults differ enough that a substitute passes what
-   the real engine fails, and sync tools drop hand-written migration SQL.
+   Run on the remote test database the project designates. Its connection details
+   live in a gitignored `.env.test.local` and never appear in logs, errors,
+   assertions, evidence or commits. Do not start a local database container
+   (Docker, `testcontainers`): it takes a large share of the development machine's
+   memory. If no remote test database is configured, report the check as blocked
+   and ask; never fall back to a local container, SQLite or an in-memory substitute.
+   NULL handling in UNIQUE, locking hints, JSON support and timestamp defaults
+   differ enough that a substitute passes what the real engine fails.
+   - Create a fresh database per run, named with a fixed test prefix plus random
+     hex. Check the name against that pattern before any DDL, create it only if
+     absent, and drop only the database this run created.
+   - Apply the production migration path into it; never a schema-sync shortcut.
+     Sync tools drop hand-written migration SQL.
+   - Other sessions share the remote server: run one database test process at a
+     time with a small connection pool.
 3. Test forward migration against representative non-production data, including
    empty tables, maximum-length values and rows that violate the new constraint.
 4. Validate rollback for reversible changes, or restore/recovery for destructive

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.21.0 — DB 테스트는 원격 테스트 DB에서
+
+DB 테스트를 원격 테스트 DB의 실제 엔진에서 돌리도록 문서를 바꿨다.
+로컬 Docker나 testcontainers로 DB를 띄우지 않는다. 개발 PC 메모리를 많이 먹어서다.
+엔진 코드는 그대로다. 프로젝트를 업그레이드하면 `Docs/Runbooks/DATABASE.md`와 버전 번호가 바뀐다.
+
+| 대상 | 변경 |
+|---|---|
+| `Docs/Runbooks/DATABASE.md` | 2단계를 원격 테스트 DB로 바꿨다. 접속 정보는 gitignore된 `.env.test.local`에 둔다 |
+| `Docs/Runbooks/DATABASE.md` | 실행마다 접두사와 난수로 이름 지은 새 데이터베이스를 만들고 그것만 지운다 |
+| `Docs/Runbooks/DATABASE.md` | 원격 테스트 DB가 없으면 막힘으로 보고하고 묻는다. 로컬 컨테이너로 대신하지 않는다 |
+| 설정 예시 (c), (e) | `integration`과 `migrate-dry-run` 설명을 원격 테스트 DB 기준으로 바꿨다 |
+
+MINOR로 올린 이유는 도입된 프로젝트에서 DB 테스트를 돌리는 곳이 바뀌어서다.
+이 문서로 실제 프로젝트를 돌려 보지 않았다.
+
 ## 2.20.0 — 글쓰기 규칙과 Codex판 구분
 
 도입된 프로젝트의 세션에 글쓰기 규칙을 넣는다. 업그레이드 도구는 이제 Codex판 엔진을 알아본다. 프로젝트로 복사되는 엔진 코드는 그대로다. 프로젝트를 업그레이드하면 버전 번호만 바뀐다.
