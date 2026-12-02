@@ -2,7 +2,7 @@
 
 This project is governed by the web pipeline engine in `web_pipeline/`. `CLAUDE.md` imports this file; project-specific rules stay in `CLAUDE.md`. Run every command from the project root as `python -m web_pipeline <command>`.
 
-Here `python` is the interpreter of the project's `.venv`, called by its path: `.venv/bin/python` on macOS and Linux, `.venv\Scripts\python` on Windows. Each shell command an agent runs starts a new shell, so activating the venv does not carry over to the next command. macOS has no `python` command at all. If the project has no `.venv`, use the Python 3.11+ interpreter that has `requirements-pipeline.txt` installed, and keep using it.
+Here `python` is the interpreter of the project's `.venv`, called by its path: `.venv/bin/python` on macOS and Linux, `.venv/Scripts/python` on Windows. Write the path with forward slashes; Git Bash drops backslashes, and PowerShell accepts both. Each shell command an agent runs starts a new shell, so activating the venv does not carry over to the next command. macOS has no `python` command at all. If the project has no `.venv`, use the Python 3.11+ interpreter that has `requirements-pipeline.txt` installed, and keep using it. The engine puts its own venv first on the PATH of every check, so a check's `python`, `pytest` or `ruff` comes from that venv as well. A shell that has activated a venv keeps its PATH.
 
 Start every session with `python -m web_pipeline status`. It is read-only and reports readiness, open tasks, held locks, the queue and the next step.
 

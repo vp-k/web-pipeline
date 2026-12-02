@@ -25,8 +25,10 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/pipeline.py" adopt --target "<project>" --
 
 ```console
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-pipeline.txt
+.venv/Scripts/python -m pip install -r requirements-pipeline.txt
 ```
+
+경로는 슬래시로 쓴다. Git Bash는 역슬래시를 지워서 명령을 못 찾는다. cmd 창에서만 `.venv\Scripts\python` 으로 쓴다.
 
 macOS/Linux 는 `python` 명령이 없을 수 있다. venv 는 3.11 이상의 `python3` 로 만들고 `.venv/bin/python -m pip install -r requirements-pipeline.txt` 로 설치한다.
 이후 엔진 명령도 `.venv/bin/python -m web_pipeline <command>` 로 부른다.

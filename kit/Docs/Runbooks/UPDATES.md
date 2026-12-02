@@ -190,6 +190,33 @@ Upgrade the engine first, then copy the documents below from the new kit, then r
 - The plugin's `pipeline-diagnostician` agent gives the independent diagnosis that an
   automatic release of a reached stop needs.
 
+## Upgrading to 2.19
+
+Upgrade the engine first, then copy the documents below from the new kit, then run
+`validate`.
+
+- Copy `Docs/Runbooks/LEAN.md`. `feature done` now refuses a check whose review is
+  not recorded, and the new steps record it with `feature review --decision`.
+- In `PIPELINE.md`, replace the second bullet of Work rhythm with the kit's. It closes
+  a feature in the same turn and asks the user instead of announcing what remains.
+
+## Upgrading to 2.21
+
+- Copy `Docs/Runbooks/DATABASE.md`. Its second stage runs database tests on a remote
+  test database instead of a local container.
+
+## Upgrading to 2.23
+
+2.20 and 2.22 add no documents to copy. The `PIPELINE.md` paragraph that 2.22 added is
+replaced by the one below.
+
+- In `PIPELINE.md`, add the kit's second paragraph, which starts with "Here `python`".
+  It tells agents to call the venv's interpreter by its path, with forward slashes.
+- A check now runs with the engine's venv first on its PATH when the engine was
+  started by that venv's interpreter and no venv is activated. This is what activating
+  that venv would do, also when the venv is outside the project root. A check that
+  found `python` or a tool outside that venv now finds the venv's copy first.
+
 ## Planning records after an upgrade
 
 Tasks created or explicitly revised by the current engine carry

@@ -211,7 +211,7 @@ B=Baseline, F=Fast, U=Full, R=Release(Release 실행은 Full 목록을 포함). 
 }
 ```
 
-- 엔진을 프로젝트 venv 가 활성화된 셸에서 실행해야 같은 `python`/`ruff`/`mypy` 로 해석된다. Django 는 `build` 에 `["python","manage.py","check"]`. `.pyc` 는 엔진이 `PYTHONPYCACHEPREFIX` 로 run 디렉터리에 격리하고, `-p no:cacheprovider` 는 `.pytest_cache` 를 만들지 않는다.
+- 엔진을 venv 의 `python` 경로로 부르면 검사 명령의 `python`/`ruff`/`mypy` 도 그 venv 에서 찾는다. 엔진이 검사 환경의 PATH 앞에 그 venv 를 넣는다(엔진 2.23부터). 다른 venv 를 활성화한 셸이면 PATH 를 그대로 둔다. Django 는 `build` 에 `["python","manage.py","check"]`. `.pyc` 는 엔진이 `PYTHONPYCACHEPREFIX` 로 run 디렉터리에 격리하고, `-p no:cacheprovider` 는 `.pytest_cache` 를 만들지 않는다.
 - `test_report` 용 pytest 어댑터(`tests/conftest.py`). 그룹은 `tests/<group>/...` 디렉터리 이름. 없으면 `test_report` 를 뺀다.
 
 ```python

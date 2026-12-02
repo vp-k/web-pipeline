@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -134,6 +135,63 @@ class RunnerSafetyTests(unittest.TestCase):
             (screenshots / "manifest.json").write_text(json.dumps(entries))
             with self.assertRaisesRegex(PipelineError, "dimensions"):
                 validate_screenshots(Path(temp), config, run)
+
+
+class EngineVenvTests(unittest.TestCase):
+    """An engine started by a venv's python path gives its checks that venv, as activation would.
+
+    Agents call `.venv/bin/python -m web_pipeline` because each shell command starts a
+    new shell. A check such as `python -m pytest` resolves through the check's PATH,
+    which then does not contain the venv.
+    """
+
+    PROBE = ("import json, os, sys; print(json.dumps({'prefix': sys.prefix, "
+             "'venv': os.environ.get('VIRTUAL_ENV'), 'path': os.environ.get('PATH', '')}))")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.venv = Path(cls.temp.name) / 'venv'
+        subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(cls.venv)],
+                       check=True, timeout=180, capture_output=True)
+        cls.python = cls.venv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def run_check_from_venv(self, name, **changes):
+        root = Path(self.temp.name) / name
+        root.mkdir()
+        # The engine runs in the venv's interpreter. The suite's sys.path supplies its dependencies.
+        code = ("import json, sys; sys.path[:0] = json.loads(sys.argv[1]); from pathlib import Path; "
+                "from web_pipeline.runner import _execute; root = Path(sys.argv[2]); run = root / 'run'; run.mkdir(); "
+                "r = _execute({'id': 'unit', 'argv': ['python', '-c', sys.argv[3]], 'cwd': '.', "
+                "'timeout_seconds': 60, 'environment': 'test'}, root, run); "
+                "print(json.dumps({'result': r, 'log': (run / r['log']).read_text()}))")
+        env = os.environ.copy()
+        env.pop('VIRTUAL_ENV', None)
+        env.update(changes)
+        done = subprocess.run([str(self.python), '-c', code, json.dumps(sys.path), str(root), self.PROBE],
+                              env=env, capture_output=True, text=True, timeout=180)
+        self.assertEqual(0, done.returncode, done.stderr)
+        outcome = json.loads(done.stdout)
+        self.assertEqual('PASS', outcome['result']['status'], outcome)
+        return env, json.loads(outcome['log'])
+
+    def test_check_python_is_the_venv_the_engine_runs_from(self):
+        _, seen = self.run_check_from_venv('by-path')
+        first = seen['path'].split(os.pathsep)[0]
+        shown = {'prefix': seen['prefix'], 'venv': seen['venv'], 'first_path': first}
+        self.assertTrue(os.path.samefile(self.venv, seen['prefix']), shown)
+        self.assertTrue(seen['venv'] and os.path.samefile(self.venv, seen['venv']), shown)
+        self.assertTrue(os.path.samefile(self.python.parent, first), shown)
+
+    def test_an_activated_venv_keeps_its_path(self):
+        other = str(Path(self.temp.name) / 'activated')
+        env, seen = self.run_check_from_venv('activated', VIRTUAL_ENV=other)
+        self.assertEqual(other, seen['venv'])
+        self.assertEqual(env.get('PATH', ''), seen['path'])
 
 
 if __name__ == "__main__":

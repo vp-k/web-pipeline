@@ -14,7 +14,9 @@ description: Adopt, configure, operate or audit the Web Development Pipeline - l
 | 도입된 프로젝트 안의 모든 작업 | 프로젝트 루트에서 `python -m web_pipeline <command>` |
 | 도입·진단·업그레이드·복원 | `python "${CLAUDE_PLUGIN_ROOT}/scripts/pipeline.py" <doctor\|inspect\|adopt\|upgrade\|restore>` |
 
-`python -m web_pipeline` 의 `python` 은 프로젝트 `.venv` 의 인터프리터다. macOS와 Linux는 `.venv/bin/python`, Windows는 `.venv\Scripts\python` 을 경로로 부른다.
+`python -m web_pipeline` 의 `python` 은 프로젝트 `.venv` 의 인터프리터다. macOS와 Linux는 `.venv/bin/python`, Windows는 `.venv/Scripts/python` 을 경로로 부른다.
+경로는 슬래시로 쓴다. Git Bash는 역슬래시를 지워서 명령을 못 찾는다. PowerShell은 둘 다 된다.
+엔진 2.23부터는 검사 명령의 `python`, `pytest`, `ruff` 도 엔진을 띄운 venv 에서 찾는다. 그 전 엔진은 셸의 PATH 를 그대로 쓴다.
 셸 명령마다 새 셸이 떠서 venv 활성화가 이어지지 않는다. macOS에는 `python` 명령이 없다. 플러그인 스크립트는 3.11 이상의 `python3` 나 `python` 으로 부른다.
 
 프로젝트 작업에 플러그인의 `kit/` 엔진을 대신 쓰지 않는다. 버전이 다를 수 있다. Python 3.11+, Git, `requirements-pipeline.txt` 의존성이 없으면 없다고 보고하고, 실행한 척하지 않는다.

@@ -7,6 +7,7 @@ import os
 import time
 import uuid
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,22 @@ def _validate_argv(command: dict[str, Any]) -> list[str]:
     return argv
 
 
+def _engine_venv(env: dict[str, str]) -> dict[str, str]:
+    """Give checks the venv the engine runs from, as activating it would.
+
+    Agents call the engine by the venv's python path, because each shell command
+    starts a new shell. A check such as `python -m pytest` resolves through PATH,
+    which then lacks the venv and finds another Python. An activated venv, marked
+    by VIRTUAL_ENV, keeps its PATH.
+    """
+    if sys.prefix == sys.base_prefix or env.get('VIRTUAL_ENV'):
+        return env
+    scripts = str(Path(sys.executable).parent)
+    env['PATH'] = os.pathsep.join(filter(None, [scripts, env.get('PATH')]))
+    env['VIRTUAL_ENV'] = sys.prefix
+    return env
+
+
 def _execute(command: dict[str, Any], root: Path, run_dir: Path,
              task_id: str | None = None, profile: str | None = None) -> dict[str, Any]:
     check_id = command["id"]
@@ -68,7 +85,7 @@ def _execute(command: dict[str, Any], root: Path, run_dir: Path,
     try:
         argv = _validate_argv(command)
         cwd = safe_path(root, command.get("cwd", "."), must_exist=True)
-        env = os.environ.copy()
+        env = _engine_venv(os.environ.copy())
         env.pop("WEB_PIPELINE_TRUST", None)
         env["PIPELINE_EVIDENCE_DIR"] = str(run_dir)
         env["PIPELINE_CHECK_ID"] = check_id
