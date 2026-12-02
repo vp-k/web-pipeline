@@ -20,14 +20,16 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/pipeline.py" adopt --target "<project>" --
 - `--domains` 는 `project.supported_domains` 를 채운다. `--ci` 는 선택적 CI workflow 도 복사한다(사용자가 원할 때만).
 - 프로젝트에 생기는 것: 엔진(`web_pipeline/`, `Schemas/`, `Scripts/`, `Templates/`, `Docs/`), `pipeline.config.yaml`(`mode: "project"`, `ready: false`), 에이전트 지침 `PIPELINE.md`, `CLAUDE.md` 의 `@PIPELINE.md` import, `.gitignore` 추가분, `requirements-pipeline.txt`.
 
-의존성은 전역이 아니라 venv 에 설치하고, 이후 모든 엔진 명령은 그 venv 가 활성화된 셸의 프로젝트 루트에서 실행한다.
+의존성은 전역이 아니라 venv 에 설치한다. 이후 모든 엔진 명령은 프로젝트 루트에서 그 venv 의 `python` 을 경로로 불러 실행한다.
+에이전트의 셸 명령은 매번 새 셸에서 돈다. 그래서 venv 를 활성화해도 다음 명령에 이어지지 않는다.
 
 ```console
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-pipeline.txt
 ```
 
-(macOS/Linux: `.venv/bin/python -m pip install -r requirements-pipeline.txt`)
+macOS/Linux 는 `python` 명령이 없을 수 있다. venv 는 3.11 이상의 `python3` 로 만들고 `.venv/bin/python -m pip install -r requirements-pipeline.txt` 로 설치한다.
+이후 엔진 명령도 `.venv/bin/python -m web_pipeline <command>` 로 부른다.
 
 ## 2. 설정 체크리스트 (`project.ready: true` 까지, 순서대로)
 

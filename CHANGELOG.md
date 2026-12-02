@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.22.0 — 엔진은 venv의 python을 경로로 부른다
+
+엔진 명령을 프로젝트 `.venv`의 인터프리터 경로로 부르도록 문서를 바꿨다.
+에이전트의 셸 명령은 매번 새 셸에서 돈다. 그래서 venv를 활성화해도 다음 명령에 이어지지 않는다.
+그러면 `python -m web_pipeline`이 venv 밖의 Python으로 돈다. 거기에 의존성이 없으면 `jsonschema` import에서 실패한다.
+macOS에는 `python` 명령이 없어서 첫 명령부터 실패한다.
+엔진 코드는 그대로다. 프로젝트를 업그레이드하면 `PIPELINE.md`와 버전 번호가 바뀐다.
+
+| 대상 | 변경 |
+|---|---|
+| `PIPELINE.md` | `python`은 `.venv/bin/python`, Windows는 `.venv\Scripts\python`이라고 적었다 |
+| `PIPELINE.md` | `.venv`가 없으면 의존성을 깐 Python 3.11+를 하나 정해 계속 쓴다고 적었다 |
+| 스킬 본문 | 같은 규칙을 실행 방법 표 아래에 적었다 |
+| quickstart | venv 활성화에 기대던 문장을 경로 호출로 바꿨다. macOS는 `python3`로 venv를 만든다고 적었다 |
+
+MINOR로 올린 이유는 에이전트가 엔진을 부르는 명령이 바뀌어서다.
+이 문서로 macOS에서 실제 프로젝트를 돌려 보지 않았다.
+
 ## 2.21.0 — DB 테스트는 원격 테스트 DB에서
 
 DB 테스트를 원격 테스트 DB의 실제 엔진에서 돌리도록 문서를 바꿨다.
